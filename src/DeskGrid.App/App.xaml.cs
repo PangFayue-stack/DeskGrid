@@ -23,6 +23,7 @@ public partial class App : Application
     private AppConfig _config = null!;
     private BoxManager _boxManager = null!;
     private DockManager _dockManager = null!;
+    private StartMenuManager _startMenuManager = null!;
 
     private readonly ShellIconService _shellService = new();
     private readonly NativeDesktopIconService _nativeIcons = new();
@@ -164,6 +165,7 @@ public partial class App : Application
     {
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
 
         AttachManagers();
         _desktopWatcher.DesktopItemDetected += OnDesktopItemDetected;
@@ -704,7 +706,7 @@ public partial class App : Application
         {
             var sp = new StartPanelWindow(
                 _config,
-                _dockManager,
+                _startMenuManager,
                 _shellService,
                 hwnd => _windowTracker.RegisterExcludedWindow(hwnd),
                 hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
@@ -1733,6 +1735,7 @@ public partial class App : Application
 
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
         AttachManagers();
 
         foreach (var box in _config.Boxes)

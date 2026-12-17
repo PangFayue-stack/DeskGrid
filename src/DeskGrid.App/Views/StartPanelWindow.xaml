@@ -17,7 +17,7 @@
         PreviewKeyDown="OnPreviewKeyDown">
 
     <Window.Resources>
-        <!-- Fixed app tile -->
+        <!-- App tile -->
         <Style x:Key="SpTileButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="88"/>
             <Setter Property="Height" Value="92"/>
@@ -57,7 +57,7 @@
             </Setter>
         </Style>
 
-        <!-- Footer text button (Run) -->
+        <!-- Footer / header text button -->
         <Style x:Key="SpFooterButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="32"/>
             <Setter Property="Padding" Value="12,0"/>
@@ -92,7 +92,7 @@
             </Setter>
         </Style>
 
-        <!-- Footer small power icon button -->
+        <!-- Small icon button -->
         <Style x:Key="SpIconButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="34"/>
             <Setter Property="Height" Value="32"/>
@@ -159,10 +159,9 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Search box -->
+            <!-- Search box (shared by the app list and the add-app view) -->
             <Border Grid.Row="0"
                     Height="38"
                     CornerRadius="9"
@@ -184,7 +183,7 @@
                              TextChanged="OnSearchTextChanged"
                              KeyDown="OnSearchKeyDown"/>
                     <TextBlock x:Name="SearchPlaceholder"
-                               Text="搜索固定应用..."
+                               Text="搜索应用..."
                                FontSize="13.5"
                                Foreground="{DynamicResource SpTextSecondaryBrush}"
                                VerticalAlignment="Center"
@@ -193,34 +192,52 @@
                 </Grid>
             </Border>
 
-            <!-- Pinned apps -->
-            <Grid Grid.Row="1" Margin="0,14,0,10">
+            <!-- ================= Root view: the Start menu's own app grid ================= -->
+            <Grid x:Name="RootView" Grid.Row="1" Margin="0,14,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <Grid Grid.Row="0" Margin="4,0,4,10">
-                    <TextBlock Text="已固定"
-                               FontSize="14"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource SpTextPrimaryBrush}"
-                               VerticalAlignment="Center"/>
-                    <TextBlock x:Name="PinnedCountText"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource SpTextSecondaryBrush}"
-                               HorizontalAlignment="Right"
-                               VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="应用"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SpTextPrimaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="PinnedCountText"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   Margin="10,0,0,1"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Button x:Name="AddAppButton"
+                            HorizontalAlignment="Right"
+                            Height="30"
+                            Style="{StaticResource SpFooterButtonStyle}"
+                            ToolTip="添加已安装的应用"
+                            Click="OnAddAppClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE710;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="11"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Text="添加" FontSize="12.5" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
 
-                <ScrollViewer Grid.Row="1"
+                <ScrollViewer x:Name="RootScrollViewer"
+                              Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="0,0,6,0">
                     <StackPanel>
                         <WrapPanel x:Name="PinnedPanel"/>
                         <TextBlock x:Name="EmptyHint"
-                                   Text="还没有固定应用。在 Dock 上右键应用选择“固定到 Dock”，或把快捷方式拖到 Dock 上。"
+                                   Text="还没有应用。点击右上角「添加」选择已安装的应用或浏览文件，也可以用鼠标拖动图标调整顺序。"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource SpTextSecondaryBrush}"
                                    TextWrapping="Wrap"
@@ -229,66 +246,140 @@
                                    Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
+
+                <Border Grid.Row="2"
+                        BorderBrush="{DynamicResource SpBorderBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="2,10,2,0">
+                    <Grid>
+                        <Button x:Name="RunButton"
+                                HorizontalAlignment="Left"
+                                Style="{StaticResource SpFooterButtonStyle}"
+                                ToolTip="打开 Windows“运行”对话框 (Win+R)"
+                                Click="OnRunClick">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE768;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Text="运行" FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="LockButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="锁定屏幕"
+                                    Click="OnLockClick">
+                                <TextBlock Text="&#xE72E;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"/>
+                            </Button>
+                            <Button x:Name="SleepButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="睡眠"
+                                    Click="OnSleepClick">
+                                <TextBlock Text="&#xE708;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"/>
+                            </Button>
+                            <Border Width="1" Height="18" Margin="4,0,4,0" Background="{DynamicResource SpBorderBrush}"/>
+                            <Button x:Name="RestartButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="重启"
+                                    Click="OnRestartClick">
+                                <TextBlock Text="&#xE777;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"/>
+                            </Button>
+                            <Button x:Name="ShutdownButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="关机"
+                                    Click="OnShutdownClick">
+                                <TextBlock Text="&#xE7E8;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource SpDangerBrush}"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
 
-            <!-- Footer: Run on the left, power actions on the right -->
-            <Border Grid.Row="2"
-                    BorderBrush="{DynamicResource SpBorderBrush}"
-                    BorderThickness="0,1,0,0"
-                    Padding="2,10,2,0">
-                <Grid>
-                    <Button x:Name="RunButton"
-                            HorizontalAlignment="Left"
-                            Style="{StaticResource SpFooterButtonStyle}"
-                            ToolTip="打开 Windows“运行”对话框 (Win+R)"
-                            Click="OnRunClick">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="&#xE768;"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="12"
-                                       VerticalAlignment="Center"/>
-                            <TextBlock Text="运行" FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
+            <!-- ================= Add-app view ================= -->
+            <Grid x:Name="PickerView" Grid.Row="1" Margin="0,14,0,0" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="LockButton"
+                <Grid Grid.Row="0" Margin="0,0,4,10">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PickerBackButton"
                                 Style="{StaticResource SpIconButtonStyle}"
-                                ToolTip="锁定屏幕"
-                                Click="OnLockClick">
-                            <TextBlock Text="&#xE72E;"
+                                Margin="-6,0,4,0"
+                                ToolTip="返回"
+                                Click="OnPickerBackClick">
+                            <TextBlock Text="&#xE72B;"
                                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="14"/>
+                                       FontSize="13"/>
                         </Button>
-                        <Button x:Name="SleepButton"
-                                Style="{StaticResource SpIconButtonStyle}"
-                                ToolTip="睡眠"
-                                Click="OnSleepClick">
-                            <TextBlock Text="&#xE708;"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="14"/>
-                        </Button>
-                        <Border Width="1" Height="18" Margin="4,0,4,0" Background="{DynamicResource SpBorderBrush}"/>
-                        <Button x:Name="RestartButton"
-                                Style="{StaticResource SpIconButtonStyle}"
-                                ToolTip="重启"
-                                Click="OnRestartClick">
-                            <TextBlock Text="&#xE777;"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="14"/>
-                        </Button>
-                        <Button x:Name="ShutdownButton"
-                                Style="{StaticResource SpIconButtonStyle}"
-                                ToolTip="关机"
-                                Click="OnShutdownClick">
-                            <TextBlock Text="&#xE7E8;"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="14"
-                                       Foreground="{DynamicResource SpDangerBrush}"/>
-                        </Button>
+                        <TextBlock Text="添加应用"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SpTextPrimaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="PickerCountText"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   Margin="10,0,0,1"
+                                   VerticalAlignment="Center"/>
                     </StackPanel>
                 </Grid>
-            </Border>
+
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,6,0">
+                    <StackPanel>
+                        <WrapPanel x:Name="PickerPanel"/>
+                        <TextBlock x:Name="PickerEmptyHint"
+                                   Text="正在读取已安装的应用..."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="24,42,24,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Border Grid.Row="2"
+                        BorderBrush="{DynamicResource SpBorderBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="2,10,2,0">
+                    <Grid>
+                        <Button x:Name="BrowseButton"
+                                HorizontalAlignment="Left"
+                                Style="{StaticResource SpFooterButtonStyle}"
+                                ToolTip="从磁盘选择 .exe / .lnk / .url 等文件"
+                                Click="OnBrowseClick">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8E5;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Text="浏览文件..." FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Text="点击应用即可添加或移除"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Border>
 </Window>
