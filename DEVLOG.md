@@ -1,0 +1,188 @@
+# DeskGrid 开发日志 / 交接文档
+
+> 更新：2026-12-17（本地定制分支 `start-panel`，基线为上游 v0.3.6 `2f50229`）
+> 配套文件索引：[FILE_INDEX.md](FILE_INDEX.md)
+
+---
+
+## 1. 背景与目标
+
+- 上游：[JINGSEN11/DeskGrid](https://github.com/JINGSEN11/DeskGrid) v0.3.6（MIT）：Windows 11/10 的轻量桌面分区盒子 + 悬浮 Fluent Dock，.NET 10 + WPF + Win32/DWM。
+- 用户在本机（Windows 10 19045 x64）用它替代原生任务栏，并隐藏原生任务栏。
+- 用户偏好：**简约、现代美观、低内存、动画跟手**；中文交流；不要花哨多余功能；改动先在本地提交，不推送。
+- 上游原版开始按钮只是模拟按一下 Win 键打开 Windows 自带开始菜单；定制目标：
+  1. ✅ 自制开始面板：独立应用列表 + 添加应用 + 拖动排序（第一步，已完成并多轮美化）。
+  2. ⬜ 拖两个图标合成文件夹，类安卓/iOS 体验（第二步，**尚未实现**，设计见 §5.1）。
+  3. ⬜ 偏好设置里自定义开始菜单图标大小（先评估：可行，约 0.5~1 小时，见 §5.2）。
+  4. ✅ 拖动体验美化（液态玻璃浮起副本、实时弹簧避让、胶囊落点、FLIP 落定）。
+  5. ✅ 排查并缓解内存增长（见 §4）。
+
+---
+
+## 2. 当前进展（Git）
+
+分支 `start-panel`，基于 `2f50229 (release: v0.3.6)`：
+
+| commit | 内容 |
+|---|---|
+| `d5a129a` | feat: custom Start panel opened from the Dock Start button（初版开始面板：固定项网格 + 搜索 + 运行 + 电源四键） |
+| `28c0f91` | feat: independent Start menu app list with app picker and drag reorder（独立 `StartMenuConfig`、应用选择页、浏览文件、拖拽排序；当时面板靠左对齐） |
+| `337899b` | fix: smaller Start panel tiles, centred panel, Start button moved leftmost（图标缩小；面板改回水平居中；Dock 开始按钮移到左侧快捷工具组最前面） |
+| `2752e72` | polish: insertion-bar drag indicator, FLIP reorder animation, smaller tiles（落点改为间隙竖线；松手 FLIP；格子 64×70/图标 30；按下 0.96；等宽数字） |
+| `0deea93` | polish: live spring reorder preview, glass drag ghost, release WPF resources（拖动实时避让、玻璃浮起副本、重定向动画；关闭清理 + GC + trim + 图标像素桶） |
+| （本文档提交） | docs: 交接文档 CLAUDE.md / DEVLOG.md / FILE_INDEX.md |
+
+**测试**：`StartMenuManagerTests` 4 个 + 原有 97 个 = **101 个全过**。
+**最新可执行文件**：`publish/win-x64-standalone-4/DeskGrid.exe`（已发布，等待用户实测内存修复效果）。
+
+---
+
+## 3. 已完成功能细节
+
+### 3.1 开始面板（`StartPanelWindow`）
+
+- 打开：Dock 左侧最前面的 Windows 标志按钮（`StartMenuButton`，在 `QuickToolsPanel` 中、`ToggleNativeIconsButton`/`ToggleBoxesButton` 之前）。点击 → `DockWindow.OnStartMenuClick` → App `ToggleStartPanel`；用 `ControlCenterToggleGuard` 防抖，点击遮罩失焦自动关闭，Esc 关闭。
+- 布局（`Width=600 Height=500`，无边框，DWM Acrylic `DwmBackdropService.ApplyAcrylicPopupChrome`）：
+  - 顶部搜索框（根视图过滤开始菜单应用；选择页过滤已安装应用）；
+  - 根视图：标题「应用」+ 数量 + 右上「＋ 添加」按钮；`ScrollViewer > WrapPanel PinnedPanel` 应用网格；空状态提示；
+  - 选择页（`PickerView`）：返回按钮 +「添加应用」+ 数量；`WrapPanel PickerPanel` 已安装应用网格，点一下切换添加/已添加（右上蓝底 ✓ 角标）；底部「浏览文件...」调 `OpenFileDialog` 选 `.exe/.lnk/.url/.bat/.cmd`；
+  - 底栏：左「运行」→ `SystemShellActionService.OpenRunDialog()`（模拟 Win+R 打开原生运行对话框）；右 锁定/睡眠/重启/关机（复用 `SystemPowerService`，重启/关机 `MessageBox` 确认，逻辑同 Dock 时钟电源菜单）。
+- 位置：Dock 所在显示器 `WorkingAreaPx` **水平居中**、底部留 72 DIP 在 Dock 上方（Dock 在顶部时靠上）；DPI 用 `CompositionTarget.TransformFromDevice` 换算。**注意：用户要求过"开始按钮放最左"，不是面板靠左，面板是居中的。**
+- 主题：`ThemeBrushSet`（Dark/Light）写入窗口资源 `SpSurfaceBrush / SpBorderBrush / SpCard* / SpInputBrush / SpTextPrimaryBrush / SpTextSecondaryBrush / SpAccentBrush / SpDangerBrush / SpGhostBrush / SpGhostGlowBrush / SpGhostBorderBrush / SpIndicatorBrush / SpIndicatorGlowBrush`；XAML 用 `DynamicResource`。
+- 与 Dock 协同：`DockWindow.HasActiveOverlay` 加入 `_isStartPanelOpenOnDock`，避免智能避让在面板打开时把 Dock 藏掉；`StartPanelWindow` 构造时注册 `WindowTracker` 排除自己的 HWND，否则会出现在 Dock 运行应用里。
+- 失焦关闭的例外：`_contextMenuOpen`（右键菜单）、`_isModalOpen`（OpenFileDialog）、`_isDragging` 期间不关闭。
+- 生命周期：单次使用——隐藏后 `ScheduleSurfaceRelease` 在 Dispatcher Background 调 `ClosePermanently()` → `Close()`；`App` 在 `Closed` 时置空并 `ScheduleOverlayCleanup()`。Window 不保留/复用（若后续要复用需重新设计 deactivation/清理）。
+
+### 3.2 独立开始菜单数据
+
+- 模型（`DeskGrid.Core/Models/AppConfig.cs`）：
+  ```csharp
+  public sealed class AppConfig {
+      ...
+      public StartMenuConfig StartMenu { get; set; } = new();
+  }
+  public sealed class StartMenuConfig { public List<StartMenuItem> Items { get; set; } = []; }
+  public sealed class StartMenuItem {
+      public string Id; public string DisplayName; public string TargetPath;
+      public string? Arguments; public string? AppKey; public BoxItemKind Kind = Application;
+  }
+  ```
+- 持久化：`%APPDATA%\DeskGrid\config.json` 的 `startMenu.items`（ConfigService 的 JSON 选项为 camelCase；保存会轮转 `config.bak1..3.json`）。
+- `ConfigService.Sanitize` 对 `StartMenu` 做 null 修复、丢弃空 TargetPath、补齐 Id/DisplayName/AppKey、`BoxManager.CleanTargetPath`。
+- `StartMenuManager`（Core/Services）：`Items`、`Contains`、`AddItem(targetPath, displayName?, arguments?, kind?)`（按 `BoxManager.NormalizeTargetPathForComparison` 去重）、`RemoveItem(id)`、`MoveItem(oldIndex, newIndex)`（移除后插入到 newIndex 的最终位置，越界 clamp），每次修改 `ConfigService.Save` 并触发 `Changed`。
+- **不自动从 `Dock.PinnedItems` 迁移**；旧配置加载后开始菜单为空，用户自行添加（符合用户"不要直接拿 Dock 固定项"的要求）。
+
+### 3.3 已安装应用目录（`InstalledAppCatalog`）
+
+- `InstalledAppCatalog.Enumerate()`（`DeskGrid.Win32/Services`）：
+  - 通过 `Shell.Application` COM `NameSpace("shell:AppsFolder")` 枚举（动态 COM，用 `Marshal.FinalReleaseComObject` 释放）；每项取 `Name` + `Path`；
+  - `NormalizeShellTarget`：`::{CLSID}\...` 取末段；绝对路径/exe/已有文件保持原路径；AUMID 转 `shell:AppsFolder\<AUMID>`；清理后按 `BoxManager.CleanTargetPath`；
+  - 若 AppsFolder 枚举为空则回退扫描开始菜单 Programs 目录 `.lnk/.url`；
+  - 按规范化路径去重，按当前 UI 文化排序。本机枚举到约 175 项（含 UWP 和桌面程序；也包含部分 `.chm/.txt` 帮助/卸载类入口）。
+- 启动和图标复用 `ShellIconService.OpenPath` / `GetIconForPathAsync`（已支持 `shell:AppsFolder\...`、`.lnk`、`.exe`）。
+- 该 COM 枚举在后台 `Task.Run` 进行，返回后若 `_pickerGeneration` 已变或面板已关闭则丢弃；每次离开选择页/进根视图会清空选择页视觉树和 `_pickerEntries`。
+
+### 3.4 拖拽排序交互（重点，改前先读）
+
+文件：`src/DeskGrid.App/Views/StartPanelWindow.xaml.cs` 的拖拽段（`OnRootTileMouseDown/Move/Up`、`BeginDrag`、`UpdateDrag`、`ComputeFinalIndex`、`RetargetPreview`、`AnimateTransformTo`、`AnimatePreviewsToRest`、`EndDrag`、`AnimateReorder`、`CancelDrag`、`CleanupDrag`）。
+
+规则与实现：
+- 仅在**根视图 + 搜索框为空**时允许拖动；按下移动超过 6px 才进入 `_isDragging`；在被拖 Button 上 `CaptureMouse()`，`Esc` 取消。
+- 浮起副本 `DragGhostAdorner`：分层玻璃（外发光 `SpGhostGlowBrush`、半透明本体 `SpGhostBrush`、顶部高光渐变、强调色描边），拿起时 `Scale 0.98→1.04` BackEase，跟手偏移固定 `(pointer.X-32, pointer.Y-35)`（副本 64×70，中心=指针）。
+- **槽位几何在 `BeginDrag` 时记录一次**：首格中心 `_dragCenter0`、列宽 `_dragPitchX`、行高 `_dragPitchY`、列数 `_dragColumns`、格子数 `_dragSlotCount`、格子尺寸。之后只把指针映射到槽位索引，**不要**用实时位移后的可见位置做命中测试。
+- `ComputeFinalIndex(pointer)`：按 Y 找最近行 `Math.Round((y-center0.Y)/pitchY)` clamp；行内按 `pointer.X > 每格中心X` 计数得插入位 `insertion = rowStart + slotInRow`（0..N）；`finalIndex = insertion > oldIndex ? insertion - 1 : insertion`，clamp 到 0..N-1。
+- `RetargetPreview(finalIndex)`（实时预览，iOS/Android 风格）：
+  - `moving = finalIndex != oldIndex`；移动时被拖原格 `Opacity=0`（原地不动时 0.25）；
+  - 非被拖格子：若 `finalIndex < old` 则 `[finalIndex, old)` 的格子索引 +1；若 `finalIndex > old` 则 `(old, finalIndex]` 的格子索引 -1；用 `TranslateTransform` 平移到目标槽位，`BackEase(Amplitude=0.22, EaseOut)` 260ms 产生 "duang" 过冲；
+  - 空出的目标槽位中央显示 `DropIndicatorAdorner` 竖胶囊（7px 光晕 + 2.5px 亮线，圆角胶囊，`ShowAt(rect, pulse)` BackEase ScaleY/ScaleX 弹性展开/脉冲）；原地不移动时隐藏胶囊，其他格子 PowerEase 回原位。
+- `AnimateTransformTo(...)`：**先读取 `transform.X/Y` 当前动画值，取消旧动画并写回 base，再启动新动画**（可中途改向不跳变）；`SystemParameters.ClientAreaAnimation == false` 时直接定位。
+- `EndDrag(commit=true)`：先 `CaptureTileCenters()`（含当前位移）→ `CleanupDrag()` → 若 `finalIndex != oldIndex` 且 `StartMenuManager.MoveItem(old, finalIndex)` 成功：`ReloadStartItems()`，`AnimateReorder`：
+  - 被拖的新格子从松手位置 `releaseCenter` 以 `BackEase(EaseOut)` 240ms 弹入最终槽位（过冲落定）；
+  - 其它格子若仍在过冲途中，从捕获位置以 `PowerEase(Power=3.2,EaseOut)` 180ms 回正；
+  - 完成后如果仍未被新拖动占用，`RenderTransform = Transform.Identity`。
+  - `ReloadStartItems` 命中 `ShellIconService.TryGetCachedIconForPath` 时同步显示缓存图标，避免重建时闪字母占位。
+- `CancelDrag`（Esc / 失去捕获 / 隐藏面板）：`CleanupDrag` 恢复被拖格 `Opacity=1`、释放捕获、移除两个 Adorner；`AnimatePreviewsToRest()` 把所有位移格子 PowerEase 180ms 收回 0。
+- 防误触启动：拖拽结束/取消记录 `_lastDragEndedAt`，250ms 内 `OnRootTileClick` 忽略；拖动中 `OnRootTileMouseUp` 设置 `e.Handled=true` 压掉 Button.Click。
+- 右键菜单：每格有主题化 ContextMenu「从开始菜单移除」；菜单打开期间不因失焦隐藏面板（`_contextMenuOpen`），菜单关闭后若窗口未激活则触发失焦关闭。
+
+### 3.5 视觉/尺寸参数（当前值）
+
+- 根视图 & 选择页格子统一样式 `SpTileButtonStyle`：**64×70**、Margin 2、Padding 2,4,2,3、圆角 8；按下 `Opacity 0.85` + `SpTilePressScale`(0.96)。
+- 根图标 30 DIP（`Grid 32×32`），选择页图标 26 DIP（`Grid 28×28`）；文字 10px（`TextTrimming=CharacterEllipsis`、`ToolTip=DisplayName`）。
+- 浮起副本 64×70、图标 30、缩放 1.04；落点胶囊高度 `max(36, 格高-12)`。
+- 图标像素请求用 `ShellIconService.ComputePhysicalIconPixels(30/26, monitor.SafeDpiScaleX)`（32/48/64 桶，不强制 64/96/128）。
+- 数量文本 `Typography.NumeralAlignment="Tabular"`。
+- **不要用 `DropShadowEffect`**（本地上游 README 明确把内存优化重点放在移除阴影特效；玻璃效果用分层 Border + 渐变）。
+
+---
+
+## 4. 内存问题排查记录（2026-12-17）
+
+用户反馈：运行一会内存从 ~30MB 涨到 70、140MB。实测用户运行的 `win-x64-standalone-3`（pid 19008）：WorkingSet ~143→165MB、Private ~183MB；空闲 CPU 低，RSS 偶发台阶波动。
+
+诊断过程/结论：
+- `dotnet-counters`（工具装在 `~/.dotnet-tools/`，需 `DOTNET_ROOT=C:\Users\V02141\.dotnet`）：**托管 GC 堆仅 ~7.6MB**（gen0 106KB / gen1 763KB / gen2 5.8MB / LOH 1.2MB），`gc.heap.total_allocated ≈ 32–41 KB/s`，没有持续托管泄漏。
+- `dotnet-gcdump` + `dotnet-dump`（`dumpheap -type StartPanelWindow` / `gcroot`）：堆里存在 **2 个已 `Close()`、gcroot 数为 0 的 `StartPanelWindow` 实例**（连同 TileEntry 列表等共 ~5KB 托管对象）。说明窗口 HWND 已销毁但对象未被回收；WPF 视觉树/位图背后的原生渲染资源随之滞留，因托管堆很小，gen2 GC 长时间不触发。
+- GDI/USER 对象稳定（GDI 224 / USER 103），排除 GDI 句柄泄漏。
+- 结论：主因是**关闭的开始面板（尤其是打开过 175 项"添加应用"选择页的实例）的 WPF 原生资源没被及时回收**，叠加无周期性工作集裁剪（对比 Lucent 2.x Tauri 版有 5 分钟定时裁剪 + 关闭弹窗后 1.5s 裁剪）。
+
+已做修复（commit `0deea93`）：
+1. `StartPanelWindow.ReleaseVisualReferences()`：`ClosePermanently()` 和 `OnWindowClosed` 清空 `PinnedPanel`/`PickerPanel` 子元素、`_rootEntries`/`_pickerEntries`/`_installedApps`。
+2. `ShowRootView()` 从选择页返回时清空 `PickerPanel` 子元素与 `_pickerEntries`。
+3. `App.ScheduleOverlayCleanup()`：`StartPanelWindow.Closed` 后 300ms 在后台线程 `GC.Collect(MaxGeneration, Forced, blocking:true, compacting:false)` → `GC.WaitForPendingFinalizers()` → 再 `GC.Collect` → `_memoryTrimmer.RequestTrim(200ms)`；1.5s 防抖。`_lastOverlayCleanupUtc` 在 UI 线程读写。
+4. 开始/选择页图标请求改按实际 DIP 尺寸取最小像素桶（去掉 `Math.Max(64, ...)`）。
+5. **待验证**：用户尚未反馈 `win-x64-standalone-4` 长时间内存表现。若仍上涨：下一步优先级（a）复用同一个 StartPanelWindow（隐藏而非 Close/重建）避免 WPF HwndSource 反复创建；（b）进一步缩小选择页图标加载（仅加载可视区/分页）；（c）排查 WPF/DWM 原生表面。
+
+---
+
+## 5. 下一步待办
+
+### 5.1 第二步：拖到另一个应用上合并成文件夹（未实现，已评估）
+
+目标（用户明确要求）：开始菜单网格里把一个图标拖到另一个图标上松手 → 合并成一个文件夹（像安卓/iOS）；点文件夹进入内页；能把文件夹里的应用拖出、把外部应用拖进；支持重命名/删除；不做文件夹嵌套（保持一层）。
+
+建议实现路径（沿用现有代码结构）：
+1. **数据模型** `StartMenuItem` 增加文件夹形态：如 `bool IsFolder` + `List<StartMenuItem> Children`（或 `Kind = Folder` 枚举；JSON 向下兼容，旧数据默认非文件夹/空 Children）。`StartMenuConfig.Items` 为根层；文件夹只允许一层（Sanitize 时过滤嵌套/空文件夹）。
+2. **`StartMenuManager` 新操作**（+ 单测）：
+   - `MergeIntoFolder(firstId, targetId)`（两顶层应用 → 新文件夹，id 新生成，DisplayName 默认「文件夹」或首个应用名；删除原两项并插入到目标位置；冲突时两者顺序）；
+   - `RemoveItem(itemId)` 需支持根层/文件夹内子项查找；
+   - `MoveItem(oldIndex, newIndex)` 仅根层；文件夹内排序用 `MoveChild(folderId, oldChildIndex, newChildIndex)`；
+   - `MoveIntoFolder(itemId, folderId)` / `MoveOutOfFolder(folderId, childId, rootIndex)` / `RenameFolder(folderId, name)` / `RemoveFolderItem(folderId, childId)`；
+   - 找到项的统一查找/定位函数，避免重复。
+3. **UI**：
+   - 文件夹格子：2×2 前 4 个子应用图标缩略（图标继续走缓存加载），名字用文件夹名；空文件夹不允许存在；
+   - 点击文件夹进入内页：可在 `StartPanelWindow` 现有 `RootView`/`PickerView` 切换模式旁加第三种视图（或根视图内切换一个 `FolderView`），顶部「← 文件夹名」返回，网格、搜索、拖拽、右键移除复用根视图逻辑（把当前视图层级的 `Items` 列表抽象出来）；
+   - 拖拽：在现有 `OnRootTileMousePress/Move/Up` 和 `ComputeFinalIndex` 基础上增加**合并区域判定**：指针在某个非自身格子的中心区域（例如中心 50% 区域）停留约 350ms 或直接松手 → 显示"合并"高亮（目标格子放大/环状强调，替换掉插入胶囊），松手调用 `MergeIntoFolder`；在格子边缘/空隙仍按现有插入排序；文件夹上松手：把应用加入该文件夹；文件夹内页里拖到返回区/空白处移回根层。注意要保持 `_isDragging` 期间不触发失焦关闭，动画复用 `AnimateTransformTo`/`AnimatePreviewsToRest`。
+   - 右键菜单：文件夹「重命名…」「移除文件夹」；子项「移出文件夹 / 移除」。
+4. **测试**：新增 `StartMenuManagerTests` 文件夹相关单测（合并、移动进出、排序、删除、Sanitize 兼容、JSON 往返），并跑全量测试。
+
+### 5.2 偏好设置里加开始菜单自定义（未实现，可行性已评估：容易）
+
+- `StartMenuConfig` 加 `IconSize`（默认 30，建议 clamp 20~44）或 `TileScale`；`ConfigService.Sanitize` 里 enforce。
+- 设置窗口 `SettingsWindow`（现有导航：外观与桌面 / Dock 栏 / 配置与备份 / 关于与支持）可新增「开始菜单」导航页或放在「Dock 栏」内，放一个图标大小滑块（20–44px，或 小/中/大 三档）并实时写配置。
+- `StartPanelWindow` 目前尺寸硬编码在 XAML 样式（`Width/Height`）和代码（`BuildAppTile`、`BuildGhost`、`ComputeFinalIndex`、`_dragTileWidth/Height`、`PixelSize` 请求）。改为从 `_config.StartMenu.IconSize` 计算：块宽 = icon + 34、块高 = icon + 40、图标 = icon、选择页图标 = icon - 4，格子样式在 `BuildAppTile` 中按尺寸覆盖 `Width/Height`（或用资源动态），落点胶囊高度 `max(36, blockH-12)`，flip/动画几何全已从实际控件测量，自动适配。
+- 注意：设置窗口打开时开始面板会失焦关闭；下次打开读取新配置即可（不需要实时刷新打开中的面板；如需可调用 `SyncLiveState`）。
+- 加一个 `Sanitize` clamp 单测。
+
+### 5.3 其他可选改进
+
+- `InstalledAppCatalog` 过滤 `.chm/.txt` 等帮助/卸载类链接，或分类排序（常见应用优先）。
+- 开始面板 `SyncLiveState()` 目前仅在 `App` 各处 `_controlCenterWindow?.SyncLiveState()` 后调用，处于可见且根视图时重载列表；若以后复用面板需更细粒度。
+- 用户此前询问过 Lucent vs Lucent-Obsidian（旧版 Tauri/WebView2 与新版原生 Rust）内存差异；与本仓库无直接代码关联，仅作背景：Lucent 2.x 有每 5 分钟 `SetProcessWorkingSetSizeEx` / `EmptyWorkingSet` 定时裁剪 + 弹窗关闭销毁 WebView2 + V8 堆 48MB 限制，主进程小但 WebView2 子进程另计；本仓库可借鉴周期性裁剪/空闲释放（见 §4 后续）。
+
+---
+
+## 6. 已知坑 / 注意事项（给接手的 AI）
+
+- **构建环境**：没有系统级 `dotnet`；用 `"$HOME/.dotnet/dotnet.exe"`。首次 install 由用户本地安装到 `~/.dotnet`，系统原本只有 .NET 6/9 运行时。
+- **publish 目标目录被占用**：用户可能正在运行旧的 `DeskGrid.exe`，`dotnet publish` 到同一 `-o` 目录会 `GenerateBundle` 失败；始终换新目录（`publish/win-x64-standalone-N`）。
+- **单实例互斥**：`Local\DeskGrid_SingleInstance_Mutex_v1`，旧进程在跑时新 exe 会弹"DeskGrid 已在后台运行"。
+- **开始按钮位置**：Dock XAML 里 `StartMenuButton` 已从 `SystemIconsPanel` 移到 `QuickToolsPanel` 第一个；QuickTools 计数从 3/4 改为 4/5，System 组 3/2 改为 2/1（`DockWindow.ComputeCurrentLayoutMetrics`），改布局时别忘同步 `DockLayoutMetrics` 的计数。
+- **不要将开始菜单按钮改回右边**，也不要把开始面板改回贴左（用户明确纠偏过）。
+- **WPF 触发器中不能用 Setter TargetName 指向模板内部命名的 `ScaleTransform`**（MC4111）；按下缩放用窗口资源 `SpTilePressScale` + Setter TargetName="Bd" Property="RenderTransform" 实现。
+- **BackEase / PowerEase 反向动画要分离 Freezable 实例**（`AnimateTransformTo` 里 `MakeEase()` 每次新建）；改动画前先 `BeginAnimation(prop, null)` 并把当前动画值写回 base，否则会跳。
+- **拖拽期间 Dock 的 `Deactivated` 不能隐藏面板**（`_isDragging` 等保护）；拖拽结束 250ms 内忽略 Click 防误启动。
+- **配置 JSON 属性名** camelCase（见 `%APPDATA%\DeskGrid\config.json`）；`ConfigService.Save` 会校验 `Sanitize`，新字段必须在那里容错。
+- 主题/材质：Win10 走 `DwmBackdropService.ApplyWin10AcrylicFallback`，Win11 走 `DWMWA_SYSTEMBACKDROP_TYPE`；`ApplyAcrylicPopupChrome` 是 ControlCenter 与开始面板共用的 Chrome 设置。
+- 本地 UI 调试时直接运行 exe 会隐藏原生任务栏；通过托盘「安全退出」恢复；若进程异常退出，`taskbar_hidden.flag` 会在下次启动恢复。
+- `publish/` 不在 git 跟踪中；`bin/` `obj/` 也已忽略。
