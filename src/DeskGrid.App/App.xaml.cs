@@ -716,6 +716,7 @@ public partial class App : Application
             {
                 if (ReferenceEquals(_startPanelWindow, sp))
                     _startPanelWindow = null;
+                ScheduleOverlayCleanup();
             };
             _startPanelWindow = sp;
         }
@@ -735,6 +736,38 @@ public partial class App : Application
     {
         if (_config is not null && _config.Dock.AutoHideOnFullscreen)
             SyncFullscreenStateToDocks();
+    }
+
+    private DateTime _lastOverlayCleanupUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Closed overlay windows become unreachable, but WPF visuals hold native render resources
+    /// until a full GC runs (managed heap stays small, so the GC can wait a long time). Collect
+    /// once shortly after the Start panel closes and trim the working set.
+    /// </summary>
+    private void ScheduleOverlayCleanup()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastOverlayCleanupUtc).TotalMilliseconds < 1500)
+            return;
+        _lastOverlayCleanupUtc = now;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300).ConfigureAwait(false);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+
+            _memoryTrimmer.RequestTrim(TimeSpan.FromMilliseconds(200));
+        });
     }
 
     private bool IsSystemTrayPopupOpen() =>

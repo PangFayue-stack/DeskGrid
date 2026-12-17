@@ -38,6 +38,8 @@ public partial class StartPanelWindow : Window
         public required Brush Accent { get; init; }
         public required Brush Danger { get; init; }
         public required Brush Ghost { get; init; }
+        public required Brush GhostGlow { get; init; }
+        public required Brush GhostBorder { get; init; }
         public required Brush Indicator { get; init; }
         public required Brush IndicatorGlow { get; init; }
     }
@@ -55,6 +57,8 @@ public partial class StartPanelWindow : Window
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF0, 0x1B, 0x1F, 0x27)),
+        GhostGlow = CreateFrozenBrush(Color.FromArgb(0x3D, 0x6C, 0xD4, 0xFF)),
+        GhostBorder = CreateFrozenBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)),
         Indicator = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF)),
         IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x4D, 0x6C, 0xD4, 0xFF))
     };
@@ -72,6 +76,8 @@ public partial class StartPanelWindow : Window
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)),
+        GhostGlow = CreateFrozenBrush(Color.FromArgb(0x2E, 0x0A, 0x84, 0xFF)),
+        GhostBorder = CreateFrozenBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00)),
         Indicator = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF))
     };
@@ -136,6 +142,7 @@ public partial class StartPanelWindow : Window
     {
         private const double IndicatorWidth = 7.0;
         private readonly Grid _visual;
+        private readonly ScaleTransform _scale = new(1, 1);
         private Rect _rect;
 
         public DropIndicatorAdorner(UIElement adornedElement, Brush innerBrush, Brush glowBrush)
@@ -146,6 +153,8 @@ public partial class StartPanelWindow : Window
                 Width = IndicatorWidth,
                 IsHitTestVisible = false,
                 Opacity = 0,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = _scale,
                 Children =
                 {
                     new Border
@@ -171,10 +180,40 @@ public partial class StartPanelWindow : Window
             AddVisualChild(_visual);
         }
 
-        public void SetRect(Rect rect)
+        /// <summary>
+        /// Places the bar at <paramref name="rect"/> and springs it open: a new bar grows from a
+        /// short pill, a bar moving to another slot pulses briefly (BackEase overshoot).
+        /// </summary>
+        public void ShowAt(Rect rect, bool pulse)
         {
             _rect = new Rect(rect.X, rect.Y, IndicatorWidth, rect.Height);
+            var wasVisible = _visual.Opacity > 0.01;
             _visual.Opacity = 1;
+
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                _scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                _scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                _scale.ScaleX = 1;
+                _scale.ScaleY = 1;
+
+                var fromY = wasVisible && pulse ? 0.78 : 0.55;
+                var fromX = wasVisible && pulse ? 0.92 : 0.7;
+                var duration = TimeSpan.FromMilliseconds(wasVisible && pulse ? 180 : 210);
+                _scale.BeginAnimation(
+                    ScaleTransform.ScaleYProperty,
+                    new DoubleAnimation(fromY, 1.0, duration)
+                    {
+                        EasingFunction = new BackEase { Amplitude = 0.28, EasingMode = EasingMode.EaseOut }
+                    });
+                _scale.BeginAnimation(
+                    ScaleTransform.ScaleXProperty,
+                    new DoubleAnimation(fromX, 1.0, duration)
+                    {
+                        EasingFunction = new BackEase { Amplitude = 0.28, EasingMode = EasingMode.EaseOut }
+                    });
+            }
+
             InvalidateArrange();
         }
 
@@ -230,8 +269,16 @@ public partial class StartPanelWindow : Window
     private bool _isDragging;
     private bool _endingDrag;
     private int _dragIndex = -1;
-    private int _insertionSlot = -1;
+    private int _previewFinalIndex = -1;
+    private bool _previewShown;
     private Point _dragPointer;
+    private Point _dragCenter0;
+    private double _dragPitchX = 68.0;
+    private double _dragPitchY = 74.0;
+    private int _dragColumns = 1;
+    private int _dragSlotCount;
+    private double _dragTileWidth = 64.0;
+    private double _dragTileHeight = 70.0;
     private DragGhostAdorner? _ghostAdorner;
     private DropIndicatorAdorner? _dropAdorner;
     private AdornerLayer? _dragAdornerLayer;
@@ -339,7 +386,26 @@ public partial class StartPanelWindow : Window
         CancelDrag();
         CancelRootIconLoads();
         CancelPickerIconLoads();
+        ReleaseVisualReferences();
         try { Close(); } catch { }
+    }
+
+    /// <summary>Drops the visual trees and item lists early so closed panels are collected promptly.</summary>
+    private void ReleaseVisualReferences()
+    {
+        try
+        {
+            PinnedPanel.Children.Clear();
+            PickerPanel.Children.Clear();
+            PinnedPanel.UpdateLayout();
+        }
+        catch
+        {
+            // Best-effort cleanup
+        }
+        _rootEntries.Clear();
+        _pickerEntries.Clear();
+        _installedApps = [];
     }
 
     private void ScheduleSurfaceRelease()
@@ -400,6 +466,8 @@ public partial class StartPanelWindow : Window
         Resources["SpAccentBrush"] = palette.Accent;
         Resources["SpDangerBrush"] = palette.Danger;
         Resources["SpGhostBrush"] = palette.Ghost;
+        Resources["SpGhostGlowBrush"] = palette.GhostGlow;
+        Resources["SpGhostBorderBrush"] = palette.GhostBorder;
         Resources["SpIndicatorBrush"] = palette.Indicator;
         Resources["SpIndicatorGlowBrush"] = palette.IndicatorGlow;
     }
@@ -413,6 +481,12 @@ public partial class StartPanelWindow : Window
         _pickerGeneration++;
         PickerView.Visibility = Visibility.Collapsed;
         RootView.Visibility = Visibility.Visible;
+        if (_pickerEntries.Count > 0 || PickerPanel.Children.Count > 0)
+        {
+            PickerPanel.Children.Clear();
+            _pickerEntries.Clear();
+            _installedApps = [];
+        }
 
         if (SearchBox.Text.Length > 0)
         {
@@ -437,7 +511,7 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
-        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
         foreach (var item in _startMenuManager.Items)
         {
             var (tile, iconImage, fallbackText, nameText) = BuildAppTile(item.DisplayName, isPicker: false);
@@ -726,12 +800,48 @@ public partial class StartPanelWindow : Window
         if (index < 0)
             return;
 
+        // Measure the resting grid once: the pointer is mapped to slot indices, never to the
+        // (possibly mid-flight) visual positions of shifting tiles.
+        var centers = new List<Point>(_rootEntries.Count);
+        var tileWidth = entry.Tile.ActualWidth > 0 ? entry.Tile.ActualWidth : 64.0;
+        var tileHeight = entry.Tile.ActualHeight > 0 ? entry.Tile.ActualHeight : 70.0;
+        foreach (var candidate in _rootEntries)
+        {
+            var tile = candidate.Tile;
+            if (tile.Visibility != Visibility.Visible || tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
+                continue;
+            tileWidth = tile.ActualWidth;
+            tileHeight = tile.ActualHeight;
+            centers.Add(tile.TranslatePoint(new Point(tileWidth / 2.0, tileHeight / 2.0), PinnedPanel));
+        }
+
+        if (centers.Count == 0)
+            return;
+
+        _dragSlotCount = centers.Count;
+        _dragTileWidth = tileWidth;
+        _dragTileHeight = tileHeight;
+        _dragCenter0 = centers[0];
+
+        var firstY = centers[0].Y;
+        var columns = 0;
+        while (columns < centers.Count && Math.Abs(centers[columns].Y - firstY) <= 4.0)
+            columns++;
+        _dragColumns = Math.Max(1, columns);
+        _dragPitchY = columns < centers.Count
+            ? Math.Max(1.0, centers[columns].Y - firstY)
+            : tileHeight + 4.0;
+        _dragPitchX = columns >= 2
+            ? Math.Max(1.0, centers[1].X - centers[0].X)
+            : tileWidth + 4.0;
+
         _dragEntry = entry;
         _dragIndex = index;
-        _insertionSlot = -1;
+        _previewFinalIndex = index;
+        _previewShown = false;
         _dragPointer = pointer;
         _isDragging = true;
-        entry.Tile.Opacity = 0.3;
+        entry.Tile.Opacity = 0.25;
 
         _dragAdornerLayer = AdornerLayer.GetAdornerLayer(PinnedPanel);
         if (_dragAdornerLayer is not null)
@@ -749,6 +859,11 @@ public partial class StartPanelWindow : Window
         UpdateDrag(pointer);
     }
 
+    /// <summary>
+    /// Floating copy of the dragged icon with a layered "liquid glass" look: soft accent glow,
+    /// translucent body, top specular sheen and a bright rim (no expensive blur effect, so it
+    /// costs no extra off-screen render targets). Springs up slightly when picked.
+    /// </summary>
     private FrameworkElement BuildGhost(TileEntry entry)
     {
         var stack = new StackPanel
@@ -794,20 +909,68 @@ public partial class StartPanelWindow : Window
         stack.Children.Add(iconGrid);
         stack.Children.Add(name);
 
-        var ghost = new Border
+        var sheenBrush = new LinearGradientBrush(
+            Color.FromArgb(0x3D, 0xFF, 0xFF, 0xFF),
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
+            90.0);
+        sheenBrush.Freeze();
+
+        var root = new Grid
         {
             Width = 64,
             Height = 70,
-            Padding = new Thickness(2, 4, 2, 3),
+            IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 0.5)
+        };
+        var scale = new ScaleTransform(0.98, 0.98);
+        root.RenderTransform = scale;
+
+        // Outer liquid glow + glass body + top sheen + accent rim
+        root.Children.Add(new Border
+        {
+            Margin = new Thickness(-5),
+            CornerRadius = new CornerRadius(12),
+            Background = (Brush)FindResource("SpGhostGlowBrush")
+        });
+        root.Children.Add(new Border
+        {
             CornerRadius = new CornerRadius(8),
             Background = (Brush)FindResource("SpGhostBrush"),
+            BorderBrush = (Brush)FindResource("SpGhostBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Child = stack
+        });
+        root.Children.Add(new Border
+        {
+            Height = 30,
+            VerticalAlignment = VerticalAlignment.Top,
+            CornerRadius = new CornerRadius(8, 8, 2, 2),
+            Margin = new Thickness(1, 1, 1, 0),
+            Background = sheenBrush
+        });
+        root.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
             BorderBrush = (Brush)FindResource("SpAccentBrush"),
             BorderThickness = new Thickness(1),
-            Child = stack,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new ScaleTransform(1.04, 1.04)
-        };
-        return ghost;
+            Opacity = 0.85
+        });
+
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            var duration = TimeSpan.FromMilliseconds(170);
+            var easeX = new BackEase { Amplitude = 0.16, EasingMode = EasingMode.EaseOut };
+            var easeY = new BackEase { Amplitude = 0.16, EasingMode = EasingMode.EaseOut };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.04, duration) { EasingFunction = easeX });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.04, duration) { EasingFunction = easeY });
+        }
+        else
+        {
+            scale.ScaleX = 1.04;
+            scale.ScaleY = 1.04;
+        }
+
+        return root;
     }
 
     private void UpdateDrag(Point pointer)
@@ -818,123 +981,176 @@ public partial class StartPanelWindow : Window
         _dragPointer = pointer;
         _ghostAdorner?.SetOffset(new Point(pointer.X - 32, pointer.Y - 35));
 
-        var insertion = ComputeInsertionIndicator(pointer);
-        if (insertion is { } target)
-        {
-            _insertionSlot = target.Slot;
-            if (target.Show)
-            {
-                _dropAdorner?.SetRect(target.Rect);
-            }
-            else
-            {
-                _dropAdorner?.Clear();
-            }
-        }
-        else
-        {
-            _insertionSlot = -1;
-            _dropAdorner?.Clear();
-        }
+        var finalIndex = ComputeFinalIndex(pointer);
+        if (finalIndex != _previewFinalIndex)
+            RetargetPreview(finalIndex);
     }
 
-    private readonly record struct RowTile(int Index, double Left, double Top, double Width, double Height);
-
     /// <summary>
-    /// Works out where a drop would insert the dragged tile: the row nearest the pointer and the
-    /// gap between two tiles in that row. Returns the global insertion slot (0..Count) and the
-    /// 7px-wide vertical bar rect drawn in that gap. <c>Show=false</c> for the dragged tile's own
-    /// two slots (dropping there changes nothing).
+    /// Maps the pointer to the slot the dragged tile would occupy after the move:
+    /// nearest row by vertical centre, then insertion before/after tiles by their centre X.
     /// </summary>
-    private (int Slot, Rect Rect, bool Show)? ComputeInsertionIndicator(Point pointer)
+    private int ComputeFinalIndex(Point pointer)
     {
-        if (_rootEntries.Count == 0)
-            return null;
+        if (_dragSlotCount <= 1 || _dragColumns <= 0)
+            return _dragIndex;
 
-        var visible = new List<RowTile>(_rootEntries.Count);
-        for (var i = 0; i < _rootEntries.Count; i++)
-        {
-            var tile = _rootEntries[i].Tile;
-            if (tile.Visibility != Visibility.Visible || tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
-                continue;
+        var rows = (_dragSlotCount + _dragColumns - 1) / _dragColumns;
+        var row = (int)Math.Round((pointer.Y - _dragCenter0.Y) / Math.Max(1.0, _dragPitchY));
+        row = Math.Clamp(row, 0, rows - 1);
 
-            var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
-            visible.Add(new RowTile(i, origin.X, origin.Y, tile.ActualWidth, tile.ActualHeight));
-        }
-
-        if (visible.Count == 0)
-            return null;
-
-        // Group into visual rows by top coordinate (tolerant of sub-pixel rounding)
-        var rows = new List<List<RowTile>>();
-        foreach (var tile in visible.OrderBy(t => t.Top).ThenBy(t => t.Left))
-        {
-            var row = rows.LastOrDefault();
-            if (row is not null && Math.Abs(row[0].Top - tile.Top) <= 4.0)
-                row.Add(tile);
-            else
-                rows.Add([tile]);
-        }
-
-        foreach (var row in rows)
-            row.Sort((a, b) => a.Left.CompareTo(b.Left));
-
-        // Nearest row to the pointer's Y (prefer a row whose vertical band contains it)
-        List<RowTile>? bestRow = null;
-        var bestScore = double.MaxValue;
-        foreach (var row in rows)
-        {
-            var rowTop = row.Min(t => t.Top);
-            var rowBottom = row.Max(t => t.Top + t.Height);
-            var score = pointer.Y < rowTop ? rowTop - pointer.Y
-                : pointer.Y > rowBottom ? pointer.Y - rowBottom
-                : 0.0;
-            // Small bias toward the row containing the pointer, otherwise nearest by centre
-            if (score == 0.0)
-                score = Math.Abs(pointer.Y - (rowTop + rowBottom) / 2.0) * 0.001;
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestRow = row;
-            }
-        }
-
-        if (bestRow is null || bestRow.Count == 0)
-            return null;
-
+        var rowStart = row * _dragColumns;
+        var rowCount = Math.Min(_dragColumns, _dragSlotCount - rowStart);
         var slotInRow = 0;
-        while (slotInRow < bestRow.Count &&
-               pointer.X > bestRow[slotInRow].Left + bestRow[slotInRow].Width / 2.0)
+        while (slotInRow < rowCount &&
+               pointer.X > _dragCenter0.X + slotInRow * _dragPitchX)
         {
             slotInRow++;
         }
 
-        var firstIndex = bestRow[0].Index;
-        var globalSlot = firstIndex + slotInRow;
-        var noOp = globalSlot == _dragIndex || globalSlot == _dragIndex + 1;
+        var insertion = rowStart + slotInRow; // 0..Count
+        var finalIndex = insertion > _dragIndex ? insertion - 1 : insertion;
+        return Math.Clamp(finalIndex, 0, _dragSlotCount - 1);
+    }
 
-        var rowTopY = bestRow.Min(t => t.Top);
-        var rowHeight = bestRow.Max(t => t.Top + t.Height) - rowTopY;
-        var barHeight = Math.Max(36.0, rowHeight - 12.0);
+    private Point SlotCenter(int index)
+    {
+        if (_dragColumns <= 0 || _dragSlotCount <= 0)
+            return _dragCenter0;
 
-        double centerX;
-        if (slotInRow == 0)
-            centerX = bestRow[0].Left - 2.0;
-        else if (slotInRow == bestRow.Count)
-            centerX = bestRow[^1].Left + bestRow[^1].Width + 2.0;
-        else
+        var col = index % _dragColumns;
+        var row = index / _dragColumns;
+        return new Point(
+            _dragCenter0.X + col * _dragPitchX,
+            _dragCenter0.Y + row * _dragPitchY);
+    }
+
+    /// <summary>
+    /// Live preview: tiles between the source and destination slide one slot over with a
+    /// springy BackEase overshoot ("duang"), opening an empty slot at the destination;
+    /// the accent capsule sits in that gap. Moving back retracts them smoothly.
+    /// </summary>
+    private void RetargetPreview(int finalIndex)
+    {
+        if (_dragEntry is null)
+            return;
+
+        _previewFinalIndex = finalIndex;
+        var oldIndex = _dragIndex;
+        var moving = finalIndex >= 0 && finalIndex != oldIndex;
+        _dragEntry.Tile.Opacity = moving ? 0.0 : 0.25;
+
+        for (var i = 0; i < _rootEntries.Count; i++)
         {
-            var previous = bestRow[slotInRow - 1];
-            var next = bestRow[slotInRow];
-            centerX = (previous.Left + previous.Width + next.Left) / 2.0;
+            var entry = _rootEntries[i];
+            if (ReferenceEquals(entry, _dragEntry))
+                continue;
+
+            var newIndex = i;
+            if (moving)
+            {
+                if (finalIndex < oldIndex)
+                {
+                    if (i >= finalIndex && i < oldIndex)
+                        newIndex = i + 1;
+                }
+                else if (i > oldIndex && i <= finalIndex)
+                {
+                    newIndex = i - 1;
+                }
+            }
+
+            var from = SlotCenter(i);
+            var to = SlotCenter(newIndex);
+            var dx = to.X - from.X;
+            var dy = to.Y - from.Y;
+
+            var transform = EnsureTranslate(entry.Tile);
+            AnimateTransformTo(transform, dx, dy, 260, bounce: moving);
         }
 
-        var standardRect = new Rect(
-            centerX - 3.5,
-            rowTopY + (rowHeight - barHeight) / 2.0,
-            7.0,
-            barHeight);
-        return (globalSlot, standardRect, !noOp);
+        if (moving && _dropAdorner is not null)
+        {
+            var center = SlotCenter(finalIndex);
+            var barHeight = Math.Max(36.0, _dragTileHeight - 12.0);
+            var barRect = new Rect(center.X - 3.5, center.Y - barHeight / 2.0, 7.0, barHeight);
+            _dropAdorner.ShowAt(barRect, pulse: _previewShown);
+        }
+        else
+        {
+            _dropAdorner?.Clear();
+        }
+
+        _previewShown = moving;
+    }
+
+    private static TranslateTransform EnsureTranslate(UIElement tile)
+    {
+        if (tile.RenderTransform is TranslateTransform existing)
+            return existing;
+
+        var created = new TranslateTransform(0, 0);
+        tile.RenderTransform = created;
+        return created;
+    }
+
+    /// <summary>
+    /// Retargetable transform animation: samples the current animated value first, so rapid
+    /// direction changes or a new drag mid-settle never jump. BackEase gives the overshoot
+    /// bounce for tiles making room; PowerEase EaseOut is used for calm retraction/settling.
+    /// </summary>
+    private static void AnimateTransformTo(
+        TranslateTransform transform,
+        double targetX,
+        double targetY,
+        int durationMs,
+        bool bounce,
+        Action? onCompleted = null)
+    {
+        var currentX = transform.X;
+        var currentY = transform.Y;
+        transform.BeginAnimation(TranslateTransform.XProperty, null);
+        transform.BeginAnimation(TranslateTransform.YProperty, null);
+        transform.X = currentX;
+        transform.Y = currentY;
+
+        if (!SystemParameters.ClientAreaAnimation ||
+            durationMs <= 0 ||
+            (Math.Abs(currentX - targetX) < 0.25 && Math.Abs(currentY - targetY) < 0.25))
+        {
+            transform.X = targetX;
+            transform.Y = targetY;
+            onCompleted?.Invoke();
+            return;
+        }
+
+        EasingFunctionBase MakeEase() => bounce
+            ? new BackEase { Amplitude = 0.22, EasingMode = EasingMode.EaseOut }
+            : new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut };
+
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+        var animX = new DoubleAnimation(targetX, duration) { EasingFunction = MakeEase() };
+        var animY = new DoubleAnimation(targetY, duration) { EasingFunction = MakeEase() };
+        if (onCompleted is not null)
+            animX.Completed += (_, _) => onCompleted();
+        transform.BeginAnimation(TranslateTransform.XProperty, animX);
+        transform.BeginAnimation(TranslateTransform.YProperty, animY);
+    }
+
+    private void AnimatePreviewsToRest()
+    {
+        foreach (var entry in _rootEntries)
+        {
+            if (entry.Tile.RenderTransform is not TranslateTransform transform)
+                continue;
+
+            var tile = entry.Tile;
+            AnimateTransformTo(transform, 0, 0, 180, bounce: false, onCompleted: () =>
+            {
+                if (!_isDragging && ReferenceEquals(tile.RenderTransform, transform))
+                    tile.RenderTransform = Transform.Identity;
+            });
+        }
     }
 
     private Dictionary<string, Point> CaptureTileCenters()
@@ -958,27 +1174,28 @@ public partial class StartPanelWindow : Window
 
         _endingDrag = true;
         var oldIndex = _dragIndex;
-        var insertionSlot = _insertionSlot;
+        var finalIndex = _previewFinalIndex;
         var draggedId = _dragEntry?.Item.Id;
         var releaseCenter = _dragPointer;
         var oldCenters = CaptureTileCenters();
         CleanupDrag();
 
-        var finalIndex = oldIndex;
-        if (insertionSlot >= 0)
-            finalIndex = insertionSlot > oldIndex ? insertionSlot - 1 : insertionSlot;
-
         _lastDragEndedAt = Environment.TickCount64;
-        if (commit && draggedId is not null && finalIndex != oldIndex && _startMenuManager.MoveItem(oldIndex, finalIndex))
+        if (commit && draggedId is not null && finalIndex >= 0 && finalIndex != oldIndex &&
+            _startMenuManager.MoveItem(oldIndex, finalIndex))
         {
             ReloadStartItems();
             AnimateReorder(oldCenters, draggedId, releaseCenter);
         }
+        else
+        {
+            AnimatePreviewsToRest();
+        }
     }
 
     /// <summary>
-    /// Release phase: tiles FLIP from their previous centres to their new slots with a strong
-    /// ease-out (fast start, soft landing); the dragged tile travels from where the pointer let go.
+    /// Release phase: tiles that were still mid-overshoot settle to their final slots with a
+    /// strong ease-out; the newly built dragged tile springs from the release point into place.
     /// Skipped when Windows animations are disabled.
     /// </summary>
     private void AnimateReorder(Dictionary<string, Point> oldCenters, string draggedId, Point releaseCenter)
@@ -1011,23 +1228,17 @@ public partial class StartPanelWindow : Window
 
             var transform = new TranslateTransform(dx, dy);
             tile.RenderTransform = transform;
-
-            var duration = TimeSpan.FromMilliseconds(isDragged ? 220 : 190);
-            var animX = new DoubleAnimation(0, duration)
-            {
-                EasingFunction = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut }
-            };
-            var animY = new DoubleAnimation(0, duration)
-            {
-                EasingFunction = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut }
-            };
-            animY.Completed += (_, _) =>
-            {
-                if (ReferenceEquals(tile.RenderTransform, transform))
-                    tile.RenderTransform = Transform.Identity;
-            };
-            transform.BeginAnimation(TranslateTransform.XProperty, animX);
-            transform.BeginAnimation(TranslateTransform.YProperty, animY);
+            AnimateTransformTo(
+                transform,
+                0,
+                0,
+                isDragged ? 240 : 180,
+                bounce: isDragged,
+                onCompleted: () =>
+                {
+                    if (!_isDragging && ReferenceEquals(tile.RenderTransform, transform))
+                        tile.RenderTransform = Transform.Identity;
+                });
         }
     }
 
@@ -1037,6 +1248,7 @@ public partial class StartPanelWindow : Window
             return;
         _endingDrag = true;
         CleanupDrag();
+        AnimatePreviewsToRest();
     }
 
     private void CleanupDrag()
@@ -1066,7 +1278,9 @@ public partial class StartPanelWindow : Window
         _dragEntry = null;
         _dragCandidate = null;
         _dragIndex = -1;
-        _insertionSlot = -1;
+        _previewFinalIndex = -1;
+        _previewShown = false;
+        _dragSlotCount = 0;
         _isDragging = false;
         _endingDrag = false;
     }
@@ -1132,7 +1346,7 @@ public partial class StartPanelWindow : Window
         _pickerEntries.Clear();
         PickerPanel.Children.Clear();
 
-        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
 
         foreach (var app in apps)
         {
@@ -1398,6 +1612,7 @@ public partial class StartPanelWindow : Window
         CancelDrag();
         CancelRootIconLoads();
         CancelPickerIconLoads();
+        ReleaseVisualReferences();
         SourceInitialized -= OnSourceInitialized;
         Deactivated -= OnWindowDeactivated;
         SizeChanged -= OnWindowSizeChanged;
