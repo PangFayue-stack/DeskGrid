@@ -5,6 +5,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskGrid.App.Helpers;
@@ -37,7 +38,8 @@ public partial class StartPanelWindow : Window
         public required Brush Accent { get; init; }
         public required Brush Danger { get; init; }
         public required Brush Ghost { get; init; }
-        public required Brush DropTarget { get; init; }
+        public required Brush Indicator { get; init; }
+        public required Brush IndicatorGlow { get; init; }
     }
 
     private static readonly ThemeBrushSet DarkBrushSet = new()
@@ -53,7 +55,8 @@ public partial class StartPanelWindow : Window
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF0, 0x1B, 0x1F, 0x27)),
-        DropTarget = CreateFrozenBrush(Color.FromArgb(0x33, 0x0A, 0x84, 0xFF))
+        Indicator = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF)),
+        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x4D, 0x6C, 0xD4, 0xFF))
     };
 
     private static readonly ThemeBrushSet LightBrushSet = new()
@@ -69,7 +72,8 @@ public partial class StartPanelWindow : Window
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)),
-        DropTarget = CreateFrozenBrush(Color.FromArgb(0x29, 0x0A, 0x84, 0xFF))
+        Indicator = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF))
     };
 
     private sealed class TileEntry
@@ -124,51 +128,72 @@ public partial class StartPanelWindow : Window
         }
     }
 
-    /// <summary>Accent highlight placed over the tile the dragged app would drop onto.</summary>
-    private sealed class DropTargetAdorner : Adorner
+    /// <summary>
+    /// Slim vertical insertion bar shown in the gap between two tiles while reordering
+    /// (mirrors the Dock's own drop indicator): muted wide glow + bright inner line.
+    /// </summary>
+    private sealed class DropIndicatorAdorner : Adorner
     {
-        private readonly Border _box;
+        private const double IndicatorWidth = 7.0;
+        private readonly Grid _visual;
         private Rect _rect;
 
-        public DropTargetAdorner(UIElement adornedElement, Brush fill, Brush border)
+        public DropIndicatorAdorner(UIElement adornedElement, Brush innerBrush, Brush glowBrush)
             : base(adornedElement)
         {
-            _box = new Border
+            _visual = new Grid
             {
-                Background = fill,
-                BorderBrush = border,
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(9),
+                Width = IndicatorWidth,
                 IsHitTestVisible = false,
-                Opacity = 0
+                Opacity = 0,
+                Children =
+                {
+                    new Border
+                    {
+                        Width = IndicatorWidth,
+                        CornerRadius = new CornerRadius(IndicatorWidth / 2.0),
+                        Background = glowBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Stretch
+                    },
+                    new Border
+                    {
+                        Width = 2.5,
+                        CornerRadius = new CornerRadius(1.25),
+                        Background = innerBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                        Margin = new Thickness(0, 3, 0, 3)
+                    }
+                }
             };
             IsHitTestVisible = false;
-            AddVisualChild(_box);
+            AddVisualChild(_visual);
         }
 
         public void SetRect(Rect rect)
         {
-            _rect = rect;
-            _box.Opacity = 1;
+            _rect = new Rect(rect.X, rect.Y, IndicatorWidth, rect.Height);
+            _visual.Opacity = 1;
             InvalidateArrange();
         }
 
         public void Clear()
         {
-            _box.Opacity = 0;
+            _visual.Opacity = 0;
         }
 
         protected override int VisualChildrenCount => 1;
-        protected override Visual GetVisualChild(int index) => _box;
+        protected override Visual GetVisualChild(int index) => _visual;
         protected override Size MeasureOverride(Size constraint)
         {
-            _box.Measure(_rect.Size);
+            _visual.Measure(_rect.Size);
             return new Size(0, 0);
         }
 
         protected override Size ArrangeOverride(Size finalSize)
         {
-            _box.Arrange(_rect);
+            _visual.Arrange(_rect);
             return finalSize;
         }
     }
@@ -205,9 +230,10 @@ public partial class StartPanelWindow : Window
     private bool _isDragging;
     private bool _endingDrag;
     private int _dragIndex = -1;
-    private int _dragTargetIndex = -1;
+    private int _insertionSlot = -1;
+    private Point _dragPointer;
     private DragGhostAdorner? _ghostAdorner;
-    private DropTargetAdorner? _dropAdorner;
+    private DropIndicatorAdorner? _dropAdorner;
     private AdornerLayer? _dragAdornerLayer;
     private long _lastDragEndedAt;
 
@@ -374,7 +400,8 @@ public partial class StartPanelWindow : Window
         Resources["SpAccentBrush"] = palette.Accent;
         Resources["SpDangerBrush"] = palette.Danger;
         Resources["SpGhostBrush"] = palette.Ghost;
-        Resources["SpDropTargetBrush"] = palette.DropTarget;
+        Resources["SpIndicatorBrush"] = palette.Indicator;
+        Resources["SpIndicatorGlowBrush"] = palette.IndicatorGlow;
     }
 
     // ===================================================================== Root view
@@ -410,7 +437,7 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
-        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(36, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
         foreach (var item in _startMenuManager.Items)
         {
             var (tile, iconImage, fallbackText, nameText) = BuildAppTile(item.DisplayName, isPicker: false);
@@ -443,7 +470,16 @@ public partial class StartPanelWindow : Window
             PinnedPanel.Children.Add(tile);
             _rootEntries.Add(entry);
 
-            _ = LoadTileIconAsync(item.TargetPath, iconImage, fallbackText, pixelSize, cts.Token);
+            if (_shellService.TryGetCachedIconForPath(item.TargetPath, pixelSize, out var cachedIcon) && cachedIcon is not null)
+            {
+                iconImage.Source = cachedIcon;
+                iconImage.Visibility = Visibility.Visible;
+                fallbackText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _ = LoadTileIconAsync(item.TargetPath, iconImage, fallbackText, pixelSize, cts.Token);
+            }
         }
 
         ApplyFilter();
@@ -453,8 +489,8 @@ public partial class StartPanelWindow : Window
     {
         var iconImage = new Image
         {
-            Width = isPicker ? 30 : 34,
-            Height = isPicker ? 30 : 34,
+            Width = isPicker ? 26 : 30,
+            Height = isPicker ? 26 : 30,
             Stretch = Stretch.Uniform,
             Visibility = Visibility.Collapsed
         };
@@ -463,25 +499,25 @@ public partial class StartPanelWindow : Window
         var fallbackText = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Trim()[..1].ToUpperInvariant(),
-            FontSize = isPicker ? 15 : 17,
+            FontSize = isPicker ? 13 : 15,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
         fallbackText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
-        var iconGrid = new Grid { Width = isPicker ? 34 : 38, Height = isPicker ? 34 : 38 };
+        var iconGrid = new Grid { Width = isPicker ? 28 : 32, Height = isPicker ? 28 : 32 };
         iconGrid.Children.Add(iconImage);
         iconGrid.Children.Add(fallbackText);
 
         var nameText = new TextBlock
         {
             Text = displayName,
-            FontSize = 10.5,
+            FontSize = 10,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(0, 4, 0, 0)
+            Margin = new Thickness(0, 3, 0, 0)
         };
         nameText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
@@ -692,7 +728,8 @@ public partial class StartPanelWindow : Window
 
         _dragEntry = entry;
         _dragIndex = index;
-        _dragTargetIndex = index;
+        _insertionSlot = -1;
+        _dragPointer = pointer;
         _isDragging = true;
         entry.Tile.Opacity = 0.3;
 
@@ -702,9 +739,9 @@ public partial class StartPanelWindow : Window
             _ghostAdorner = new DragGhostAdorner(PinnedPanel, BuildGhost(entry));
             _dragAdornerLayer.Add(_ghostAdorner);
 
-            var fill = (Brush)FindResource("SpDropTargetBrush");
-            var accent = (Brush)FindResource("SpAccentBrush");
-            _dropAdorner = new DropTargetAdorner(PinnedPanel, fill, accent);
+            var inner = (Brush)FindResource("SpIndicatorBrush");
+            var glow = (Brush)FindResource("SpIndicatorGlowBrush");
+            _dropAdorner = new DropIndicatorAdorner(PinnedPanel, inner, glow);
             _dragAdornerLayer.Add(_dropAdorner);
         }
 
@@ -720,14 +757,14 @@ public partial class StartPanelWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var iconGrid = new Grid { Width = 38, Height = 38, HorizontalAlignment = HorizontalAlignment.Center };
+        var iconGrid = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
         if (entry.Icon.Source is ImageSource source)
         {
             iconGrid.Children.Add(new Image
             {
                 Source = source,
-                Width = 34,
-                Height = 34,
+                Width = 30,
+                Height = 30,
                 Stretch = Stretch.Uniform
             });
         }
@@ -736,7 +773,7 @@ public partial class StartPanelWindow : Window
             var letter = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(entry.Item.DisplayName) ? "?" : entry.Item.DisplayName.Trim()[..1].ToUpperInvariant(),
-                FontSize = 16,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -748,10 +785,10 @@ public partial class StartPanelWindow : Window
         var name = new TextBlock
         {
             Text = entry.Item.DisplayName,
-            FontSize = 10.5,
+            FontSize = 10,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 4, 0, 0),
+            Margin = new Thickness(0, 3, 0, 0),
             Foreground = (Brush)FindResource("SpTextPrimaryBrush")
         };
         stack.Children.Add(iconGrid);
@@ -759,16 +796,16 @@ public partial class StartPanelWindow : Window
 
         var ghost = new Border
         {
-            Width = 74,
-            Height = 80,
-            Padding = new Thickness(4, 6, 4, 4),
-            CornerRadius = new CornerRadius(9),
+            Width = 64,
+            Height = 70,
+            Padding = new Thickness(2, 4, 2, 3),
+            CornerRadius = new CornerRadius(8),
             Background = (Brush)FindResource("SpGhostBrush"),
             BorderBrush = (Brush)FindResource("SpAccentBrush"),
             BorderThickness = new Thickness(1),
             Child = stack,
             RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new ScaleTransform(1.08, 1.08)
+            RenderTransform = new ScaleTransform(1.04, 1.04)
         };
         return ghost;
     }
@@ -778,79 +815,140 @@ public partial class StartPanelWindow : Window
         if (!_isDragging || _dragEntry is null)
             return;
 
-        _ghostAdorner?.SetOffset(new Point(pointer.X - 37, pointer.Y - 40));
+        _dragPointer = pointer;
+        _ghostAdorner?.SetOffset(new Point(pointer.X - 32, pointer.Y - 35));
 
-        var targetIndex = HitTestTargetIndex(pointer);
-        if (targetIndex != _dragTargetIndex)
+        var insertion = ComputeInsertionIndicator(pointer);
+        if (insertion is { } target)
         {
-            _dragTargetIndex = targetIndex;
-            UpdateDropAdorner(targetIndex);
+            _insertionSlot = target.Slot;
+            if (target.Show)
+            {
+                _dropAdorner?.SetRect(target.Rect);
+            }
+            else
+            {
+                _dropAdorner?.Clear();
+            }
+        }
+        else
+        {
+            _insertionSlot = -1;
+            _dropAdorner?.Clear();
         }
     }
 
-    private int HitTestTargetIndex(Point pointer)
+    private readonly record struct RowTile(int Index, double Left, double Top, double Width, double Height);
+
+    /// <summary>
+    /// Works out where a drop would insert the dragged tile: the row nearest the pointer and the
+    /// gap between two tiles in that row. Returns the global insertion slot (0..Count) and the
+    /// 7px-wide vertical bar rect drawn in that gap. <c>Show=false</c> for the dragged tile's own
+    /// two slots (dropping there changes nothing).
+    /// </summary>
+    private (int Slot, Rect Rect, bool Show)? ComputeInsertionIndicator(Point pointer)
     {
-        var found = -1;
+        if (_rootEntries.Count == 0)
+            return null;
+
+        var visible = new List<RowTile>(_rootEntries.Count);
         for (var i = 0; i < _rootEntries.Count; i++)
         {
             var tile = _rootEntries[i].Tile;
-            if (tile.Visibility != Visibility.Visible || tile.ActualWidth <= 0)
+            if (tile.Visibility != Visibility.Visible || tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
                 continue;
 
             var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
-            var rect = new Rect(origin, new Size(tile.ActualWidth, tile.ActualHeight));
-            if (rect.Contains(pointer))
-            {
-                found = i;
-                break;
-            }
+            visible.Add(new RowTile(i, origin.X, origin.Y, tile.ActualWidth, tile.ActualHeight));
         }
 
-        // Outside every tile: snap to the nearest tile centre so dropping past the last row still works
-        if (found < 0)
+        if (visible.Count == 0)
+            return null;
+
+        // Group into visual rows by top coordinate (tolerant of sub-pixel rounding)
+        var rows = new List<List<RowTile>>();
+        foreach (var tile in visible.OrderBy(t => t.Top).ThenBy(t => t.Left))
         {
-            var best = double.MaxValue;
-            for (var i = 0; i < _rootEntries.Count; i++)
-            {
-                var tile = _rootEntries[i].Tile;
-                if (tile.Visibility != Visibility.Visible || tile.ActualWidth <= 0)
-                    continue;
+            var row = rows.LastOrDefault();
+            if (row is not null && Math.Abs(row[0].Top - tile.Top) <= 4.0)
+                row.Add(tile);
+            else
+                rows.Add([tile]);
+        }
 
-                var origin = tile.TranslatePoint(new Point(tile.ActualWidth / 2, tile.ActualHeight / 2), PinnedPanel);
-                var dx = origin.X - pointer.X;
-                var dy = origin.Y - pointer.Y;
-                var dist = dx * dx + dy * dy;
-                if (dist < best && dist < 140 * 140)
-                {
-                    best = dist;
-                    found = i;
-                }
+        foreach (var row in rows)
+            row.Sort((a, b) => a.Left.CompareTo(b.Left));
+
+        // Nearest row to the pointer's Y (prefer a row whose vertical band contains it)
+        List<RowTile>? bestRow = null;
+        var bestScore = double.MaxValue;
+        foreach (var row in rows)
+        {
+            var rowTop = row.Min(t => t.Top);
+            var rowBottom = row.Max(t => t.Top + t.Height);
+            var score = pointer.Y < rowTop ? rowTop - pointer.Y
+                : pointer.Y > rowBottom ? pointer.Y - rowBottom
+                : 0.0;
+            // Small bias toward the row containing the pointer, otherwise nearest by centre
+            if (score == 0.0)
+                score = Math.Abs(pointer.Y - (rowTop + rowBottom) / 2.0) * 0.001;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestRow = row;
             }
         }
 
-        return found;
+        if (bestRow is null || bestRow.Count == 0)
+            return null;
+
+        var slotInRow = 0;
+        while (slotInRow < bestRow.Count &&
+               pointer.X > bestRow[slotInRow].Left + bestRow[slotInRow].Width / 2.0)
+        {
+            slotInRow++;
+        }
+
+        var firstIndex = bestRow[0].Index;
+        var globalSlot = firstIndex + slotInRow;
+        var noOp = globalSlot == _dragIndex || globalSlot == _dragIndex + 1;
+
+        var rowTopY = bestRow.Min(t => t.Top);
+        var rowHeight = bestRow.Max(t => t.Top + t.Height) - rowTopY;
+        var barHeight = Math.Max(36.0, rowHeight - 12.0);
+
+        double centerX;
+        if (slotInRow == 0)
+            centerX = bestRow[0].Left - 2.0;
+        else if (slotInRow == bestRow.Count)
+            centerX = bestRow[^1].Left + bestRow[^1].Width + 2.0;
+        else
+        {
+            var previous = bestRow[slotInRow - 1];
+            var next = bestRow[slotInRow];
+            centerX = (previous.Left + previous.Width + next.Left) / 2.0;
+        }
+
+        var standardRect = new Rect(
+            centerX - 3.5,
+            rowTopY + (rowHeight - barHeight) / 2.0,
+            7.0,
+            barHeight);
+        return (globalSlot, standardRect, !noOp);
     }
 
-    private void UpdateDropAdorner(int targetIndex)
+    private Dictionary<string, Point> CaptureTileCenters()
     {
-        if (_dropAdorner is null)
-            return;
-
-        if (targetIndex < 0 || targetIndex == _dragIndex || targetIndex >= _rootEntries.Count)
+        var centers = new Dictionary<string, Point>(_rootEntries.Count, StringComparer.Ordinal);
+        foreach (var entry in _rootEntries)
         {
-            _dropAdorner.Clear();
-            return;
+            var tile = entry.Tile;
+            if (tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
+                continue;
+            var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
+            centers[entry.Item.Id] = new Point(origin.X + tile.ActualWidth / 2.0, origin.Y + tile.ActualHeight / 2.0);
         }
-
-        var tile = _rootEntries[targetIndex].Tile;
-        if (tile.ActualWidth <= 0)
-        {
-            _dropAdorner.Clear();
-            return;
-        }
-
-        var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
-        _dropAdorner.SetRect(new Rect(origin, new Size(tile.ActualWidth, tile.ActualHeight)));
+        return centers;
     }
 
     private void EndDrag(bool commit)
@@ -860,20 +958,77 @@ public partial class StartPanelWindow : Window
 
         _endingDrag = true;
         var oldIndex = _dragIndex;
-        var targetIndex = _dragTargetIndex;
+        var insertionSlot = _insertionSlot;
+        var draggedId = _dragEntry?.Item.Id;
+        var releaseCenter = _dragPointer;
+        var oldCenters = CaptureTileCenters();
         CleanupDrag();
 
-        if (commit && targetIndex >= 0 && targetIndex != oldIndex)
-        {
-            _lastDragEndedAt = Environment.TickCount64;
-            if (_startMenuManager.MoveItem(oldIndex, targetIndex))
-            {
-                ReloadStartItems();
-                return;
-            }
-        }
+        var finalIndex = oldIndex;
+        if (insertionSlot >= 0)
+            finalIndex = insertionSlot > oldIndex ? insertionSlot - 1 : insertionSlot;
 
         _lastDragEndedAt = Environment.TickCount64;
+        if (commit && draggedId is not null && finalIndex != oldIndex && _startMenuManager.MoveItem(oldIndex, finalIndex))
+        {
+            ReloadStartItems();
+            AnimateReorder(oldCenters, draggedId, releaseCenter);
+        }
+    }
+
+    /// <summary>
+    /// Release phase: tiles FLIP from their previous centres to their new slots with a strong
+    /// ease-out (fast start, soft landing); the dragged tile travels from where the pointer let go.
+    /// Skipped when Windows animations are disabled.
+    /// </summary>
+    private void AnimateReorder(Dictionary<string, Point> oldCenters, string draggedId, Point releaseCenter)
+    {
+        if (!SystemParameters.ClientAreaAnimation || _rootEntries.Count == 0)
+            return;
+
+        PinnedPanel.UpdateLayout();
+
+        foreach (var entry in _rootEntries)
+        {
+            var tile = entry.Tile;
+            if (tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
+                continue;
+
+            var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
+            var endCenter = new Point(origin.X + tile.ActualWidth / 2.0, origin.Y + tile.ActualHeight / 2.0);
+
+            Point startCenter;
+            var isDragged = string.Equals(entry.Item.Id, draggedId, StringComparison.Ordinal);
+            if (isDragged)
+                startCenter = releaseCenter;
+            else if (!oldCenters.TryGetValue(entry.Item.Id, out startCenter))
+                continue;
+
+            var dx = startCenter.X - endCenter.X;
+            var dy = startCenter.Y - endCenter.Y;
+            if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5)
+                continue;
+
+            var transform = new TranslateTransform(dx, dy);
+            tile.RenderTransform = transform;
+
+            var duration = TimeSpan.FromMilliseconds(isDragged ? 220 : 190);
+            var animX = new DoubleAnimation(0, duration)
+            {
+                EasingFunction = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut }
+            };
+            var animY = new DoubleAnimation(0, duration)
+            {
+                EasingFunction = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut }
+            };
+            animY.Completed += (_, _) =>
+            {
+                if (ReferenceEquals(tile.RenderTransform, transform))
+                    tile.RenderTransform = Transform.Identity;
+            };
+            transform.BeginAnimation(TranslateTransform.XProperty, animX);
+            transform.BeginAnimation(TranslateTransform.YProperty, animY);
+        }
     }
 
     private void CancelDrag()
@@ -911,7 +1066,7 @@ public partial class StartPanelWindow : Window
         _dragEntry = null;
         _dragCandidate = null;
         _dragIndex = -1;
-        _dragTargetIndex = -1;
+        _insertionSlot = -1;
         _isDragging = false;
         _endingDrag = false;
     }
@@ -977,7 +1132,7 @@ public partial class StartPanelWindow : Window
         _pickerEntries.Clear();
         PickerPanel.Children.Clear();
 
-        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
 
         foreach (var app in apps)
         {
@@ -989,18 +1144,18 @@ public partial class StartPanelWindow : Window
 
             var badge = new Border
             {
-                Width = 18,
-                Height = 18,
-                CornerRadius = new CornerRadius(9),
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, -4, -4, 0),
+                Margin = new Thickness(0, -3, -3, 0),
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
                 Child = new TextBlock
                 {
                     Text = "✓",
-                    FontSize = 10,
+                    FontSize = 9,
                     FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -1025,7 +1180,16 @@ public partial class StartPanelWindow : Window
             PickerPanel.Children.Add(tile);
             _pickerEntries.Add(entry);
 
-            _ = LoadTileIconAsync(app.TargetPath, iconImage, fallbackText, pixelSize, cts.Token);
+            if (_shellService.TryGetCachedIconForPath(app.TargetPath, pixelSize, out var cachedPickerIcon) && cachedPickerIcon is not null)
+            {
+                iconImage.Source = cachedPickerIcon;
+                iconImage.Visibility = Visibility.Visible;
+                fallbackText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _ = LoadTileIconAsync(app.TargetPath, iconImage, fallbackText, pixelSize, cts.Token);
+            }
         }
 
         RefreshPickerChecks();
