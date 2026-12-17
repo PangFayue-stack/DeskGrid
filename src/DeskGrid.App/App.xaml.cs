@@ -46,6 +46,8 @@ public partial class App : Application
     private readonly List<DockWindow> _dockWindows = [];
     private ControlCenterWindow? _controlCenterWindow;
     private DateTime _lastControlCenterDeactivatedUtc = DateTime.MinValue;
+    private StartPanelWindow? _startPanelWindow;
+    private DateTime _lastStartPanelDeactivatedUtc = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
     private NotificationToastWindow? _activeToast;
 
@@ -498,6 +500,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleFocusMode()
@@ -539,6 +542,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
 
         if (_config.ShowDock)
         {
@@ -577,6 +581,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void SetSmartAutoHideEnabledFromControlCenter(bool enabled)
@@ -597,6 +602,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OnControlCenterDismissed()
@@ -619,6 +625,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleControlCenter(
@@ -674,6 +681,59 @@ public partial class App : Application
 
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void ToggleStartPanel(FrameworkElement anchorButton, DisplayMonitorInfo monitor)
+    {
+        var isCurrentlyVisible = _startPanelWindow is { IsPermanentlyClosed: false, IsVisible: true };
+        var action = ControlCenterToggleGuard.DecideToggle(
+            isCurrentlyVisible: isCurrentlyVisible,
+            lastDeactivatedUtc: _lastStartPanelDeactivatedUtc,
+            nowUtc: DateTime.UtcNow,
+            debounceMs: ControlCenterToggleGuard.DefaultDeactivateDebounceMs);
+
+        if (action == ControlCenterToggleAction.Close)
+        {
+            _startPanelWindow?.HidePanel();
+            return;
+        }
+
+        if (action == ControlCenterToggleAction.IgnoreDebounced)
+            return;
+
+        if (_startPanelWindow is null || _startPanelWindow.IsPermanentlyClosed)
+        {
+            var sp = new StartPanelWindow(
+                _config,
+                _dockManager,
+                _shellService,
+                hwnd => _windowTracker.RegisterExcludedWindow(hwnd),
+                hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
+                onDeactivatedUtc: utc => _lastStartPanelDeactivatedUtc = utc,
+                onDismissed: OnStartPanelDismissed);
+            sp.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_startPanelWindow, sp))
+                    _startPanelWindow = null;
+            };
+            _startPanelWindow = sp;
+        }
+
+        _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge);
+    }
+
+    private void HideStartPanel()
+    {
+        _startPanelWindow?.HidePanel();
+    }
+
+    private bool IsStartPanelOpenOnDock(Window dockWindow) =>
+        _startPanelWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void OnStartPanelDismissed()
+    {
+        if (_config is not null && _config.Dock.AutoHideOnFullscreen)
+            SyncFullscreenStateToDocks();
+    }
 
     private bool IsSystemTrayPopupOpen() =>
         _trayPeekStateMachine.IsActive || _systemTrayService.IsOverflowWindowVisible();
@@ -918,6 +978,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
     }
@@ -993,7 +1054,10 @@ public partial class App : Application
             IsControlCenterOpenOnDock,
             ToggleSystemTrayFromDock,
             IsSystemTrayPopupOpen,
-            RequestMemoryTrim);
+            RequestMemoryTrim,
+            ToggleStartPanel,
+            IsStartPanelOpenOnDock,
+            HideStartPanel);
         dock.DockZoneChanged += OnDockZoneChanged;
         return dock;
     }
@@ -1355,6 +1419,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OpenCreateBoxDialog()
@@ -1616,6 +1681,7 @@ public partial class App : Application
         ApplySystemSettings();
         SyncDesktopWatcherState();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ApplySystemSettings()
@@ -1690,6 +1756,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         RepositionAllDocks();
@@ -1756,6 +1823,8 @@ public partial class App : Application
 
         try { _controlCenterWindow?.ClosePermanently(); } catch { }
         _controlCenterWindow = null;
+        try { _startPanelWindow?.ClosePermanently(); } catch { }
+        _startPanelWindow = null;
         try { _activeToast?.Close(); } catch { }
         _activeToast = null;
         _desktopWatcher.Dispose();

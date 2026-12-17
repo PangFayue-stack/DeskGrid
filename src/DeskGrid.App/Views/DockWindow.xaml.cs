@@ -41,6 +41,9 @@ public partial class DockWindow : Window
     private readonly Func<bool>? _isSystemTrayPopupOpen;
     private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleSystemTray;
     private readonly Action? _onFileDialogClosed;
+    private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleStartPanel;
+    private readonly Func<Window, bool>? _isStartPanelOpenOnDock;
+    private readonly Action? _onHideStartPanel;
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _hoverPreviewOpenTimer;
@@ -121,6 +124,7 @@ public partial class DockWindow : Window
         (_activeContextMenu is { IsOpen: true }) ||
         HasActiveWindowPreviewPopup ||
         (_isControlCenterOpenOnDock?.Invoke(this) == true) ||
+        (_isStartPanelOpenOnDock?.Invoke(this) == true) ||
         (_isSystemTrayPopupOpen?.Invoke() == true) ||
         _isTrayPeekDodging ||
         _isDragging;
@@ -144,7 +148,10 @@ public partial class DockWindow : Window
         Func<Window, bool>? isControlCenterOpenOnDock = null,
         Action<FrameworkElement, DisplayMonitorInfo>? onToggleSystemTray = null,
         Func<bool>? isSystemTrayPopupOpen = null,
-        Action? onFileDialogClosed = null)
+        Action? onFileDialogClosed = null,
+        Action<FrameworkElement, DisplayMonitorInfo>? onToggleStartPanel = null,
+        Func<Window, bool>? isStartPanelOpenOnDock = null,
+        Action? onHideStartPanel = null)
     {
         InitializeComponent();
 
@@ -166,6 +173,9 @@ public partial class DockWindow : Window
         _onToggleSystemTray = onToggleSystemTray;
         _isSystemTrayPopupOpen = isSystemTrayPopupOpen;
         _onFileDialogClosed = onFileDialogClosed;
+        _onToggleStartPanel = onToggleStartPanel;
+        _isStartPanelOpenOnDock = isStartPanelOpenOnDock;
+        _onHideStartPanel = onHideStartPanel;
         _targetMonitor = targetMonitor ?? DisplayMonitorService.GetPrimaryMonitor();
         Topmost = _appConfig.Dock.LayerMode != DockLayerMode.DesktopOnly;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -348,6 +358,8 @@ public partial class DockWindow : Window
         DismissActiveWindowPopup();
         if (_isControlCenterOpenOnDock?.Invoke(this) == true)
             _onHideControlCenter?.Invoke();
+        if (_isStartPanelOpenOnDock?.Invoke(this) == true)
+            _onHideStartPanel?.Invoke();
 
         _dragCandidate = null;
         _dragCandidateTile = null;
@@ -1467,6 +1479,8 @@ public partial class DockWindow : Window
         DismissActiveWindowPopup();
         if (_isControlCenterOpenOnDock?.Invoke(this) == true)
             _onHideControlCenter?.Invoke();
+        if (_isStartPanelOpenOnDock?.Invoke(this) == true)
+            _onHideStartPanel?.Invoke();
         if (IsVisible)
             Hide();
     }
@@ -2718,7 +2732,12 @@ public partial class DockWindow : Window
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
         _onHideControlCenter?.Invoke();
-        SystemShellActionService.OpenStartMenu();
+        PinnedPanel.SmoothResetScales();
+        RunningPanel.SmoothResetScales();
+        if (_onToggleStartPanel is not null)
+            _onToggleStartPanel(StartMenuButton, _targetMonitor);
+        else
+            SystemShellActionService.OpenStartMenu();
     }
 
     private void OnToggleNativeIcons(object sender, RoutedEventArgs e)
@@ -2732,6 +2751,7 @@ public partial class DockWindow : Window
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
+        _onHideStartPanel?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
         _onToggleControlCenter?.Invoke(ControlCenterButton, DockPill, _targetMonitor);
@@ -2743,6 +2763,7 @@ public partial class DockWindow : Window
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
         _onHideControlCenter?.Invoke();
+        _onHideStartPanel?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
         _onToggleSystemTray?.Invoke(SystemTrayButton, _targetMonitor);
