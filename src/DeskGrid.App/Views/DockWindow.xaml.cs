@@ -489,8 +489,8 @@ public partial class DockWindow : Window
             clockShowDate: _appConfig.Dock.ClockShowDate,
             clockShowSeconds: _appConfig.Dock.ClockShowSeconds,
             clockUse24Hour: _appConfig.Dock.ClockUse24Hour,
-            quickToolCount: _appConfig.Dock.ShowDesktopIconsToggleButton ? 4 : 3,
-            systemIconCount: _appConfig.Dock.ShowSystemTrayButton ? 3 : 2);
+            quickToolCount: _appConfig.Dock.ShowDesktopIconsToggleButton ? 5 : 4,
+            systemIconCount: _appConfig.Dock.ShowSystemTrayButton ? 2 : 1);
 
         _effectiveMaxMagnificationScale = constrained.EffectiveMaxMagnificationScale;
         return constrained.Metrics;
@@ -632,9 +632,10 @@ public partial class DockWindow : Window
         QuickToolsPanel.VerticalAlignment = VerticalAlignment.Center;
 
         var showNativeIconsBtn = _appConfig.Dock.ShowDesktopIconsToggleButton;
+        ApplyToolButtonMetrics(StartMenuButton, m, isFirst: true, isVertical);
         ToggleNativeIconsButton.Visibility = showNativeIconsBtn ? Visibility.Visible : Visibility.Collapsed;
-        ApplyToolButtonMetrics(ToggleNativeIconsButton, m, isFirst: true, isVertical);
-        ApplyToolButtonMetrics(ToggleBoxesButton, m, isFirst: !showNativeIconsBtn, isVertical);
+        ApplyToolButtonMetrics(ToggleNativeIconsButton, m, isFirst: false, isVertical);
+        ApplyToolButtonMetrics(ToggleBoxesButton, m, isFirst: false, isVertical);
         ApplyToolButtonMetrics(NewBoxButton, m, isFirst: false, isVertical);
         ApplyToolButtonMetrics(SettingsButton, m, isFirst: false, isVertical);
 
@@ -646,8 +647,7 @@ public partial class DockWindow : Window
         SystemIconsPanel.HorizontalAlignment = HorizontalAlignment.Center;
         SystemIconsPanel.VerticalAlignment = VerticalAlignment.Center;
 
-        ApplyToolButtonMetrics(StartMenuButton, m, isFirst: true, isVertical);
-        ApplyToolButtonMetrics(ControlCenterButton, m, isFirst: false, isVertical);
+        ApplyToolButtonMetrics(ControlCenterButton, m, isFirst: true, isVertical);
 
         var showTrayBtn = _appConfig.Dock.ShowSystemTrayButton;
         SystemTrayButton.Visibility = showTrayBtn ? Visibility.Visible : Visibility.Collapsed;

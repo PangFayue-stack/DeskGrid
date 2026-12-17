@@ -264,7 +264,7 @@ public partial class StartPanelWindow : Window
 
         ApplyDwmAcrylicChrome();
         UpdateLayout();
-        PositionLeftOfScreen();
+        PositionNearDock();
         Opacity = 1.0;
 
         Activate();
@@ -410,7 +410,7 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
-        var pixelSize = Math.Max(96, ShellIconService.ComputePhysicalIconPixels(48, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(36, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
         foreach (var item in _startMenuManager.Items)
         {
             var (tile, iconImage, fallbackText, nameText) = BuildAppTile(item.DisplayName, isPicker: false);
@@ -453,8 +453,8 @@ public partial class StartPanelWindow : Window
     {
         var iconImage = new Image
         {
-            Width = isPicker ? 40 : 44,
-            Height = isPicker ? 40 : 44,
+            Width = isPicker ? 30 : 34,
+            Height = isPicker ? 30 : 34,
             Stretch = Stretch.Uniform,
             Visibility = Visibility.Collapsed
         };
@@ -463,25 +463,25 @@ public partial class StartPanelWindow : Window
         var fallbackText = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Trim()[..1].ToUpperInvariant(),
-            FontSize = isPicker ? 18 : 20,
+            FontSize = isPicker ? 15 : 17,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
         fallbackText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
-        var iconGrid = new Grid { Width = isPicker ? 44 : 48, Height = isPicker ? 44 : 48 };
+        var iconGrid = new Grid { Width = isPicker ? 34 : 38, Height = isPicker ? 34 : 38 };
         iconGrid.Children.Add(iconImage);
         iconGrid.Children.Add(fallbackText);
 
         var nameText = new TextBlock
         {
             Text = displayName,
-            FontSize = 11.5,
+            FontSize = 10.5,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(0, 6, 0, 0)
+            Margin = new Thickness(0, 4, 0, 0)
         };
         nameText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
@@ -720,14 +720,14 @@ public partial class StartPanelWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var iconGrid = new Grid { Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Center };
+        var iconGrid = new Grid { Width = 38, Height = 38, HorizontalAlignment = HorizontalAlignment.Center };
         if (entry.Icon.Source is ImageSource source)
         {
             iconGrid.Children.Add(new Image
             {
                 Source = source,
-                Width = 44,
-                Height = 44,
+                Width = 34,
+                Height = 34,
                 Stretch = Stretch.Uniform
             });
         }
@@ -736,7 +736,7 @@ public partial class StartPanelWindow : Window
             var letter = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(entry.Item.DisplayName) ? "?" : entry.Item.DisplayName.Trim()[..1].ToUpperInvariant(),
-                FontSize = 20,
+                FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -748,10 +748,10 @@ public partial class StartPanelWindow : Window
         var name = new TextBlock
         {
             Text = entry.Item.DisplayName,
-            FontSize = 11.5,
+            FontSize = 10.5,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 6, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
             Foreground = (Brush)FindResource("SpTextPrimaryBrush")
         };
         stack.Children.Add(iconGrid);
@@ -759,9 +759,9 @@ public partial class StartPanelWindow : Window
 
         var ghost = new Border
         {
-            Width = 88,
-            Height = 92,
-            Padding = new Thickness(4, 8, 4, 6),
+            Width = 74,
+            Height = 80,
+            Padding = new Thickness(4, 6, 4, 4),
             CornerRadius = new CornerRadius(9),
             Background = (Brush)FindResource("SpGhostBrush"),
             BorderBrush = (Brush)FindResource("SpAccentBrush"),
@@ -778,7 +778,7 @@ public partial class StartPanelWindow : Window
         if (!_isDragging || _dragEntry is null)
             return;
 
-        _ghostAdorner?.SetOffset(new Point(pointer.X - 46, pointer.Y - 48));
+        _ghostAdorner?.SetOffset(new Point(pointer.X - 37, pointer.Y - 40));
 
         var targetIndex = HitTestTargetIndex(pointer);
         if (targetIndex != _dragTargetIndex)
@@ -977,7 +977,7 @@ public partial class StartPanelWindow : Window
         _pickerEntries.Clear();
         PickerPanel.Children.Clear();
 
-        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(40, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pixelSize = Math.Max(64, ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
 
         foreach (var app in apps)
         {
@@ -1225,7 +1225,7 @@ public partial class StartPanelWindow : Window
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!_isClosingPermanently && IsVisible && _anchorButton is not null)
-            PositionLeftOfScreen();
+            PositionNearDock();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
@@ -1251,14 +1251,14 @@ public partial class StartPanelWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
         if (!_isClosingPermanently && IsVisible)
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, PositionLeftOfScreen);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, PositionNearDock);
     }
 
     /// <summary>
-    /// Anchors the panel to the left edge of the Dock's monitor, above the bottom edge
-    /// (below the top edge when the Dock is docked at the top), instead of centring it.
+    /// Centres the panel horizontally on the Dock's monitor and sits it above the bottom edge
+    /// (below the top edge when the Dock is docked at the top).
     /// </summary>
-    private void PositionLeftOfScreen()
+    private void PositionNearDock()
     {
         if (_anchorMonitor is null)
             return;
@@ -1292,10 +1292,11 @@ public partial class StartPanelWindow : Window
         if (!double.IsFinite(panelHeight) || panelHeight <= 0)
             panelHeight = 500;
 
-        const double edgeMargin = 12.0;
+        const double edgeMargin = 8.0;
         const double dockClearance = 72.0;
 
-        var left = Math.Clamp(areaLeft + edgeMargin, areaLeft, Math.Max(areaLeft, areaRight - panelWidth));
+        var left = areaLeft + (areaRight - areaLeft - panelWidth) / 2.0;
+        left = Math.Clamp(left, areaLeft + edgeMargin, Math.Max(areaLeft + edgeMargin, areaRight - panelWidth - edgeMargin));
 
         var top = _anchorDockEdge == DockEdge.Top
             ? areaTop + dockClearance
