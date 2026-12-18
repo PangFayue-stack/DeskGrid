@@ -8,7 +8,7 @@
 
 ## 一句话现状
 
-原生 WPF Dock 基础上新增了**自制开始面板**（独立应用列表、从已安装应用添加/移除、拖动排序带实时弹簧避让与液态玻璃浮起效果、运行按钮 + 电源四键），并修复了开始面板关闭后的 WPF 原生内存滞留。**下一步待做：拖拽合并成文件夹（第二步）**。
+原生 WPF Dock 基础上新增了**自制开始面板**（独立应用列表、从已安装应用添加/移除、拖动排序带实时弹簧避让与液态玻璃浮起效果、运行按钮 + 电源四键），并修复了开始面板关闭后的 WPF 原生内存滞留；Dock 背景改为 `DockGlassSurface` 矢量渲染，轮廓朝向屏幕内侧的边会随鼠标鼓起弧形波并带弹簧回弹与高光。**下一步待做：拖拽合并成文件夹（第二步）**。
 
 ## 环境与命令（重要）
 
@@ -20,7 +20,7 @@
 # 构建（必须 0 warning / 0 error）
 "$HOME/.dotnet/dotnet.exe" build DeskGrid.sln -c Release
 
-# 测试（101 个，全部通过）
+# 测试（132 个，全部通过）
 "$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
 
 # 发布自包含单文件 exe（旧 exe 正在运行时换个新输出目录，否则 GenerateBundle 会失败）
@@ -30,7 +30,7 @@
   -o publish/win-x64-standalone-<new>
 ```
 
-- 最新产物：`publish/win-x64-standalone-4/DeskGrid.exe`（64~66MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
+- 最新产物：`publish/win-x64-standalone-8/DeskGrid.exe`（~63MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
 - 用户本机配置：`%APPDATA%\DeskGrid\config.json`（旧版安装包在 `~/Downloads/DeskGrid-v0.3.6/DeskGrid.exe`）。
 - 改代码后先 build + 跑全部测试，再重新 publish 给用户试；提交只提交源码/测试/文档。
 

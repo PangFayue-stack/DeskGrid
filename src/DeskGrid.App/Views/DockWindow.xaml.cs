@@ -279,7 +279,30 @@ public partial class DockWindow : Window
         };
         Deactivated += (_, _) => OnDockWindowDeactivated();
         Closed += (_, _) => CleanupBeforeClose();
+        PreviewMouseMove += OnDockGlassPreviewMouseMove;
+        MouseLeave += OnDockGlassMouseLeave;
         _shellService.IconCacheInvalidated += OnShellIconCacheInvalidated;
+    }
+
+    private void OnDockGlassPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_isClosed)
+            return;
+
+        var windowPoint = e.GetPosition(this);
+        if (windowPoint.X < 0.0 || windowPoint.Y < 0.0 ||
+            windowPoint.X > ActualWidth || windowPoint.Y > ActualHeight)
+        {
+            DockGlassSurface.OnPointerExited();
+            return;
+        }
+
+        DockGlassSurface.OnPointerMoved(e.GetPosition(DockGlassSurface));
+    }
+
+    private void OnDockGlassMouseLeave(object sender, MouseEventArgs e)
+    {
+        DockGlassSurface.OnPointerExited();
     }
 
     private void OnShellIconCacheInvalidated(object? sender, string invalidatedPath)
@@ -322,6 +345,8 @@ public partial class DockWindow : Window
         _repositionScheduled = false;
         _dpiRefreshScheduled = false;
         _deferredIconRequests.Clear();
+        PreviewMouseMove -= OnDockGlassPreviewMouseMove;
+        MouseLeave -= OnDockGlassMouseLeave;
         _shellService.IconCacheInvalidated -= OnShellIconCacheInvalidated;
         UnsubscribeGlobalMouseDismiss();
         DesktopHostService.DetachDockLayerHook(this);
@@ -349,6 +374,7 @@ public partial class DockWindow : Window
 
         PinnedPanel.DisposeResources();
         RunningPanel.DisposeResources();
+        DockGlassSurface.DisposeResources();
         CancelFadeAnimation();
         if (_isTrayPeekDodging)
         {
@@ -651,12 +677,9 @@ public partial class DockWindow : Window
         var buffers = m.GetRootBufferMargins(edge);
         DockRootGrid.Margin = new Thickness(buffers.Left, buffers.Top, buffers.Right, buffers.Bottom);
 
-        var pillCorner = new CornerRadius(m.PillCornerRadius);
-        DockOuterShadowRim.CornerRadius = new CornerRadius(m.PillCornerRadius + 3.0);
-        DockInnerShadowRim.CornerRadius = new CornerRadius(m.PillCornerRadius + 1.0);
-        DockShadowBackdrop.CornerRadius = pillCorner;
-        DockPill.CornerRadius = pillCorner;
-        DockSheenBorder.CornerRadius = new CornerRadius(Math.Max(1.0, m.PillCornerRadius - 1.0));
+        DockGlassSurface.DockEdge = edge;
+        DockGlassSurface.CornerRadius = m.PillCornerRadius;
+        DockGlassSurface.DockScale = m.Scale;
 
         DockContentPanel.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
         DockContentPanel.HorizontalAlignment = isVertical ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
@@ -1512,6 +1535,7 @@ public partial class DockWindow : Window
         _clockTimer.Stop();
         PinnedPanel.StopAndCleanup();
         RunningPanel.StopAndCleanup();
+        DockGlassSurface.StopAndCleanup();
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
@@ -2985,7 +3009,7 @@ public partial class DockWindow : Window
         var internalPayload = DragDropFormats.TryGetInternalPayload(e.Data);
         if (internalPayload?.Source == InternalDragSource.Dock)
         {
-            DockPill.SetResourceReference(Border.BorderBrushProperty, "DgGlassBorderBrush");
+            DockGlassSurface.SetResourceReference(DockGlassSurface.BorderBrushProperty, "DgGlassBorderBrush");
 
             if (internalPayload.IsPinned &&
                 TryComputePinnedReorder(e, internalPayload.ItemId, out var oldIndex, out var newIndex, out var dropTarget))
@@ -3020,7 +3044,7 @@ public partial class DockWindow : Window
             e.Effects = e.AllowedEffects.HasFlag(DragDropEffects.Link)
                 ? DragDropEffects.Link
                 : (e.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.Move);
-            DockPill.BorderBrush = (Brush)FindResource("DgAccentBrush");
+            DockGlassSurface.BorderBrush = (Brush)FindResource("DgAccentBrush");
         }
         else
         {
@@ -3031,14 +3055,14 @@ public partial class DockWindow : Window
 
     private void OnDockDragLeave(object sender, DragEventArgs e)
     {
-        DockPill.SetResourceReference(Border.BorderBrushProperty, "DgGlassBorderBrush");
+        DockGlassSurface.SetResourceReference(DockGlassSurface.BorderBrushProperty, "DgGlassBorderBrush");
         HidePinnedDropIndicator();
         PinnedPanel.SetDragInsertionSlot(null);
     }
 
     private void OnDockDrop(object sender, DragEventArgs e)
     {
-        DockPill.SetResourceReference(Border.BorderBrushProperty, "DgGlassBorderBrush");
+        DockGlassSurface.SetResourceReference(DockGlassSurface.BorderBrushProperty, "DgGlassBorderBrush");
         HidePinnedDropIndicator();
 
         var internalPayload = DragDropFormats.TryGetInternalPayload(e.Data);

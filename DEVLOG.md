@@ -174,6 +174,9 @@
 
 ## 6. 已知坑 / 注意事项（给接手的 AI）
 
+- **Dock 玻璃鼓包动效（分支 `dock-glass-wave`，2026-12-18）**：Dock 背景不再由 `DockOuterShadowRim/DockInnerShadowRim/DockShadowBackdrop/DockSheenBorder/DockPill` 的静态 Border 绘制，改由 `Controls/DockGlassSurface`（`FrameworkElement`，`IsHitTestVisible=False`）用 `StreamGeometry` 每帧生成轮廓：胶囊朝向屏幕内侧的边在指针位置叠加 raised-cosine 凸起（`DockGlassWaveCalculator`，幅度 `10*DockScale`、半宽 `84*DockScale`），中心与幅度由 `DockGlassWaveDynamics` 二阶弹簧驱动（进入时中心瞬间落在光标下、幅度回弹约 8%，离开平滑回落）；带同形状外/内阴影描边、随轮廓裁剪的对角高光、鼓包处径向高光与 1px 玻璃描边（支持拖入文件时的强调色边框 `DockGlassSurface.BorderBrush`）。`DockLayoutMetrics.ComputeTopBufferHeight` 已把 `ComputeHeadroom` 计入朝向屏幕内侧的缓冲（`TopBufferHeight` 恒为四边的内侧缓冲），防鼓包被窗口边缘裁切。动画只在变化时订阅 `CompositionTarget.Rendering`，静止后仅当指针悬停保留 160ms 轻量 watchdog，离开后 CPU 为 0%。`DockPill` 保留为透明命中/内容容器（`TryGetElementPhysicalBounds` 与右键菜单仍依赖它）。只改轮廓与高光，不做桌面折射。
+
+
 - **构建环境**：没有系统级 `dotnet`；用 `"$HOME/.dotnet/dotnet.exe"`。首次 install 由用户本地安装到 `~/.dotnet`，系统原本只有 .NET 6/9 运行时。
 - **publish 目标目录被占用**：用户可能正在运行旧的 `DeskGrid.exe`，`dotnet publish` 到同一 `-o` 目录会 `GenerateBundle` 失败；始终换新目录（`publish/win-x64-standalone-N`）。
 - **单实例互斥**：`Local\DeskGrid_SingleInstance_Mutex_v1`，旧进程在跑时新 exe 会弹"DeskGrid 已在后台运行"。
