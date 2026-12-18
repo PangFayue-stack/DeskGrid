@@ -399,6 +399,9 @@ public partial class SettingsWindow : Window
         ClockShowDateCheck.IsChecked = _config.Dock.ClockShowDate;
 
         UseCustomStartPanelCheck.IsChecked = _config.StartMenu.UseCustomStartPanel;
+        var iconSize = StartMenuConfig.ClampIconSize(_config.StartMenu.IconSize);
+        StartMenuIconSizeSlider.Value = iconSize;
+        StartMenuIconSizeValueText.Text = $"{iconSize} px";
     }
 
     private void UpdateTaskbarHintVisibility(bool isHideTaskbarEnabled)
@@ -471,6 +474,17 @@ public partial class SettingsWindow : Window
         DockOffsetYValueText.Text = FormatPixelOffset(offsetY);
 
         _onDockOffsetChanged(offsetX, offsetY);
+        ScheduleDebouncedSliderSave();
+    }
+
+    private void OnStartMenuIconSizeSliderValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || !IsInitialized) return;
+        EnsureConfigSections();
+
+        var size = StartMenuConfig.ClampIconSize((int)Math.Round(StartMenuIconSizeSlider.Value));
+        _config.StartMenu.IconSize = size;
+        StartMenuIconSizeValueText.Text = $"{size} px";
         ScheduleDebouncedSliderSave();
     }
 

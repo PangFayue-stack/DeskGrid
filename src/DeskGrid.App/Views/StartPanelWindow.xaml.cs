@@ -310,6 +310,13 @@ public partial class StartPanelWindow : Window
 
     public bool IsPermanentlyClosed => _isClosingPermanently;
 
+    private double CurrentIconDip =>
+        StartMenuConfig.ClampIconSize(_config.StartMenu?.IconSize ?? StartMenuConfig.DefaultIconSize);
+
+    private static double TileWidthForIcon(double iconDip) => iconDip + 34.0;
+
+    private static double TileHeightForIcon(double iconDip) => iconDip + 40.0;
+
     public StartPanelWindow(
         AppConfig config,
         StartMenuManager startMenuManager,
@@ -564,7 +571,7 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
-        var pixelSize = ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
+        var pixelSize = ShellIconService.ComputePhysicalIconPixels(CurrentIconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
         foreach (var item in _startMenuManager.Items)
         {
             var (tile, iconImage, fallbackText, _, removeBadge) = BuildAppTile(item.DisplayName, isPicker: false);
@@ -588,6 +595,7 @@ public partial class StartPanelWindow : Window
                 if (_removeMode)
                 {
                     removeBadge.Visibility = Visibility.Visible;
+                    removeBadge.IsHitTestVisible = true;
                     removeBadge.Opacity = 1;
                     if (removeBadge.RenderTransform is ScaleTransform badgeScale)
                     {
@@ -634,10 +642,17 @@ public partial class StartPanelWindow : Window
 
     private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name, Button? RemoveBadge) BuildAppTile(string displayName, bool isPicker)
     {
+        var rootIconDip = CurrentIconDip;
+        var iconDip = isPicker ? Math.Max(16.0, rootIconDip - 4.0) : rootIconDip;
+        var iconGridDip = iconDip + 2.0;
+        var tileWidth = TileWidthForIcon(rootIconDip);
+        var tileHeight = TileHeightForIcon(rootIconDip);
+        var fallbackFontSize = Math.Clamp(iconDip * 0.5, 13.0, 22.0);
+
         var iconImage = new Image
         {
-            Width = isPicker ? 26 : 30,
-            Height = isPicker ? 26 : 30,
+            Width = iconDip,
+            Height = iconDip,
             Stretch = Stretch.Uniform,
             Visibility = Visibility.Collapsed
         };
@@ -646,14 +661,14 @@ public partial class StartPanelWindow : Window
         var fallbackText = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Trim()[..1].ToUpperInvariant(),
-            FontSize = isPicker ? 13 : 15,
+            FontSize = fallbackFontSize,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
         fallbackText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
-        var iconGrid = new Grid { Width = isPicker ? 28 : 32, Height = isPicker ? 28 : 32 };
+        var iconGrid = new Grid { Width = iconGridDip, Height = iconGridDip };
         iconGrid.Children.Add(iconImage);
         iconGrid.Children.Add(fallbackText);
 
@@ -682,8 +697,8 @@ public partial class StartPanelWindow : Window
         {
             var contentGrid = new Grid
             {
-                Width = 58,
-                Height = 61
+                Width = tileWidth - 6.0,
+                Height = tileHeight - 9.0
             };
             contentGrid.Children.Add(content);
 
@@ -706,6 +721,8 @@ public partial class StartPanelWindow : Window
         var tile = new Button
         {
             Style = (Style)FindResource("SpTileButtonStyle"),
+            Width = tileWidth,
+            Height = tileHeight,
             Content = tileContent,
             ToolTip = displayName
         };
@@ -1189,8 +1206,8 @@ public partial class StartPanelWindow : Window
         // Measure the resting grid once: the pointer is mapped to slot indices, never to the
         // (possibly mid-flight) visual positions of shifting tiles.
         var centers = new List<Point>(_rootEntries.Count);
-        var tileWidth = entry.Tile.ActualWidth > 0 ? entry.Tile.ActualWidth : 64.0;
-        var tileHeight = entry.Tile.ActualHeight > 0 ? entry.Tile.ActualHeight : 70.0;
+        var tileWidth = entry.Tile.ActualWidth > 0 ? entry.Tile.ActualWidth : TileWidthForIcon(CurrentIconDip);
+        var tileHeight = entry.Tile.ActualHeight > 0 ? entry.Tile.ActualHeight : TileHeightForIcon(CurrentIconDip);
         foreach (var candidate in _rootEntries)
         {
             var tile = candidate.Tile;
@@ -1258,14 +1275,18 @@ public partial class StartPanelWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var iconGrid = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
+        var iconDip = CurrentIconDip;
+        var tileWidth = TileWidthForIcon(iconDip);
+        var tileHeight = TileHeightForIcon(iconDip);
+
+        var iconGrid = new Grid { Width = iconDip + 2.0, Height = iconDip + 2.0, HorizontalAlignment = HorizontalAlignment.Center };
         if (entry.Icon.Source is ImageSource source)
         {
             iconGrid.Children.Add(new Image
             {
                 Source = source,
-                Width = 30,
-                Height = 30,
+                Width = iconDip,
+                Height = iconDip,
                 Stretch = Stretch.Uniform
             });
         }
@@ -1274,7 +1295,7 @@ public partial class StartPanelWindow : Window
             var letter = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(entry.Item.DisplayName) ? "?" : entry.Item.DisplayName.Trim()[..1].ToUpperInvariant(),
-                FontSize = 14,
+                FontSize = Math.Clamp(iconDip * 0.5, 13.0, 22.0),
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1303,8 +1324,8 @@ public partial class StartPanelWindow : Window
 
         var root = new Grid
         {
-            Width = 64,
-            Height = 70,
+            Width = tileWidth,
+            Height = tileHeight,
             IsHitTestVisible = false,
             RenderTransformOrigin = new Point(0.5, 0.5)
         };
@@ -1328,7 +1349,7 @@ public partial class StartPanelWindow : Window
         });
         root.Children.Add(new Border
         {
-            Height = 30,
+            Height = iconDip,
             VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(8, 8, 2, 2),
             Margin = new Thickness(1, 1, 1, 0),
@@ -1365,7 +1386,7 @@ public partial class StartPanelWindow : Window
             return;
 
         _dragPointer = pointer;
-        _ghostAdorner?.SetOffset(new Point(pointer.X - 32, pointer.Y - 35));
+        _ghostAdorner?.SetOffset(new Point(pointer.X - _dragTileWidth / 2.0, pointer.Y - _dragTileHeight / 2.0));
 
         var finalIndex = ComputeFinalIndex(pointer);
         if (finalIndex != _previewFinalIndex)
@@ -1769,9 +1790,10 @@ public partial class StartPanelWindow : Window
         if (start >= end)
             return;
 
-        // Cap picker icons at 48px: crisp enough for the 26 DIP picker tile while avoiding
+        // Cap picker icons at 48px: crisp enough for the picker tile while avoiding
         // oversized shell image-list bitmaps (and 256px JUMBO allocations) on high-DPI monitors.
-        var pixelSize = Math.Min(48, ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pickerIconDip = Math.Max(16.0, CurrentIconDip - 4.0);
+        var pixelSize = Math.Min(48, ShellIconService.ComputePhysicalIconPixels(pickerIconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
 
         for (var i = start; i < end; i++)
         {

@@ -140,6 +140,54 @@ public sealed class StartMenuManagerTests
     }
 
     [TestFact]
+    public void IconSize_DefaultsTo30_ClampsAndPersists()
+    {
+        var (configService, config, tempDir) = CreateTemp();
+        try
+        {
+            AssertEx.Equal(30, new StartMenuConfig().IconSize);
+
+            config.StartMenu.IconSize = 44;
+            configService.Save(config);
+            var reloaded = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(44, reloaded.StartMenu.IconSize);
+
+            reloaded.StartMenu.IconSize = 999;
+            configService.Save(reloaded);
+            AssertEx.Equal(44, configService.LoadOrCreate(() => new AppConfig()).StartMenu.IconSize);
+
+            reloaded.StartMenu.IconSize = 5;
+            configService.Save(reloaded);
+            AssertEx.Equal(20, configService.LoadOrCreate(() => new AppConfig()).StartMenu.IconSize);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
+    public void IconSize_LegacyConfigWithoutField_DefaultsTo30()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridStartMenuTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            var configService = new ConfigService(tempDir);
+            File.WriteAllText(configService.ConfigFilePath, "{ \"startMenu\": { \"items\": [] } }");
+
+            var legacy = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(30, legacy.StartMenu.IconSize);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
     public void ConfigSanitize_RepairsMissingStartMenuItemFields()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridStartMenuTests_" + Guid.NewGuid().ToString("N"));
