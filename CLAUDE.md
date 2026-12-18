@@ -13,25 +13,25 @@
 ## 环境与命令（重要）
 
 - 系统：Windows 10 19045 x64；项目：C# / WPF / .NET 10（`net10.0-windows`），无第三方运行时依赖。
-- .NET 10 SDK **不在系统 PATH**，装在：`C:\Users\V02141\.dotnet\dotnet.exe`（10.0.405）。在 Git Bash 里用 `"$HOME/.dotnet/dotnet.exe"`。
-- 工作目录：`d:\project\DeskGrid`（Git Bash 下 `/d/project/DeskGrid`）。
+- .NET 10 SDK（10.0.405）装在 `C:\Program Files\dotnet`，已在系统 PATH，直接 `dotnet` 即可。
+- 工作目录：`f:\gitclone\DeskGrid`（Git Bash 下 `/f/gitclone/DeskGrid`）。
 
 ```bash
 # 构建（必须 0 warning / 0 error）
-"$HOME/.dotnet/dotnet.exe" build DeskGrid.sln -c Release
+dotnet build DeskGrid.sln -c Release
 
-# 测试（101 个，全部通过）
+# 测试（131 个，全部通过）
 "$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
 
 # 发布自包含单文件 exe（旧 exe 正在运行时换个新输出目录，否则 GenerateBundle 会失败）
-"$HOME/.dotnet/dotnet.exe" publish src/DeskGrid.App/DeskGrid.App.csproj -c Release -r win-x64 \
+dotnet publish src/DeskGrid.App/DeskGrid.App.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=false -p:DebugType=none -p:DebugSymbols=false \
   -o publish/win-x64-standalone-<new>
 ```
 
-- 最新产物：`publish/win-x64-standalone-4/DeskGrid.exe`（64~66MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
-- 用户本机配置：`%APPDATA%\DeskGrid\config.json`（旧版安装包在 `~/Downloads/DeskGrid-v0.3.6/DeskGrid.exe`）。
+- 最新产物：`publish/win-x64-standalone-2/DeskGrid.exe`（~63MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
+- 用户本机配置：`%APPDATA%\DeskGrid\config.json`（首次运行自动生成）。
 - 改代码后先 build + 跑全部测试，再重新 publish 给用户试；提交只提交源码/测试/文档。
 
 ## 必须遵守的约束

@@ -32,8 +32,8 @@
 | `0deea93` | polish: live spring reorder preview, glass drag ghost, release WPF resources（拖动实时避让、玻璃浮起副本、重定向动画；关闭清理 + GC + trim + 图标像素桶） |
 | （本文档提交） | docs: 交接文档 CLAUDE.md / DEVLOG.md / FILE_INDEX.md |
 
-**测试**：`StartMenuManagerTests` 4 个 + 原有 97 个 = **101 个全过**。
-**最新可执行文件**：`publish/win-x64-standalone-4/DeskGrid.exe`（已发布，等待用户实测内存修复效果）。
+**测试**：`StartMenuManagerTests` 4 个 + 其余已有测试 = **126 个全过**（v0.3.7 合并后总数增至 126）。
+**最新可执行文件**：`publish/win-x64-standalone-2/DeskGrid.exe`（已发布）。
 
 ---
 
@@ -121,7 +121,7 @@
 用户反馈：运行一会内存从 ~30MB 涨到 70、140MB。实测用户运行的 `win-x64-standalone-3`（pid 19008）：WorkingSet ~143→165MB、Private ~183MB；空闲 CPU 低，RSS 偶发台阶波动。
 
 诊断过程/结论：
-- `dotnet-counters`（工具装在 `~/.dotnet-tools/`，需 `DOTNET_ROOT=C:\Users\V02141\.dotnet`）：**托管 GC 堆仅 ~7.6MB**（gen0 106KB / gen1 763KB / gen2 5.8MB / LOH 1.2MB），`gc.heap.total_allocated ≈ 32–41 KB/s`，没有持续托管泄漏。
+- `dotnet-counters`（本机未安装诊断工具；另一台机子装在 `~/.dotnet-tools/`）：**托管 GC 堆仅 ~7.6MB**（gen0 106KB / gen1 763KB / gen2 5.8MB / LOH 1.2MB），`gc.heap.total_allocated ≈ 32–41 KB/s`，没有持续托管泄漏。
 - `dotnet-gcdump` + `dotnet-dump`（`dumpheap -type StartPanelWindow` / `gcroot`）：堆里存在 **2 个已 `Close()`、gcroot 数为 0 的 `StartPanelWindow` 实例**（连同 TileEntry 列表等共 ~5KB 托管对象）。说明窗口 HWND 已销毁但对象未被回收；WPF 视觉树/位图背后的原生渲染资源随之滞留，因托管堆很小，gen2 GC 长时间不触发。
 - GDI/USER 对象稳定（GDI 224 / USER 103），排除 GDI 句柄泄漏。
 - 结论：主因是**关闭的开始面板（尤其是打开过 175 项"添加应用"选择页的实例）的 WPF 原生资源没被及时回收**，叠加无周期性工作集裁剪（对比 Lucent 2.x Tauri 版有 5 分钟定时裁剪 + 关闭弹窗后 1.5s 裁剪）。
@@ -173,8 +173,8 @@
 ---
 
 ## 6. 已知坑 / 注意事项（给接手的 AI）
-
-- **构建环境**：没有系统级 `dotnet`；用 `"$HOME/.dotnet/dotnet.exe"`。首次 install 由用户本地安装到 `~/.dotnet`，系统原本只有 .NET 6/9 运行时。
+- **Dock 玻璃鼓包动效（分支 `dock-glass-wave`，2026-12-18）**：Dock 背景不再由 `DockOuterShadowRim/DockInnerShadowRim/DockShadowBackdrop/DockSheenBorder/DockPill` 的静态 Border 绘制，改由 `Controls/DockGlassSurface`（`FrameworkElement`，`IsHitTestVisible=False`）用 `StreamGeometry` 每帧生成轮廓：胶囊朝向屏幕内侧的边在指针位置叠加 raised-cosine 凸起（`DockGlassWaveCalculator`，幅度 `10*DockScale`、半宽 `84*DockScale`），中心与幅度由 `DockGlassWaveDynamics` 二阶弹簧驱动（进入时中心瞬间落在光标下、幅度回弹约 8%，离开平滑回落）；带同形状外/内阴影描边、随轮廓裁剪的对角高光、鼓包处径向高光与 1px 玻璃描边（支持拖入文件时的强调色边框 `DockGlassSurface.BorderBrush`）。`DockLayoutMetrics.ComputeTopBufferHeight` 已把 `ComputeHeadroom` 计入朝向屏幕内侧的缓冲（`TopBufferHeight` 恒为四边的内侧缓冲），防鼓包被窗口边缘裁切。动画只在变化时订阅 `CompositionTarget.Rendering`，静止后仅当指针悬停保留 160ms 轻量 watchdog，离开后 CPU 为 0%。`DockPill` 保留为透明命中/内容容器（`TryGetElementPhysicalBounds` 与右键菜单仍依赖它）。只改轮廓与高光，不做桌面折射。
+- **构建环境**：.NET 10 SDK 装在 `C:\Program Files\dotnet`（已在 PATH，直接 `dotnet`）；系统另有 .NET 6/8 运行时。 
 - **publish 目标目录被占用**：用户可能正在运行旧的 `DeskGrid.exe`，`dotnet publish` 到同一 `-o` 目录会 `GenerateBundle` 失败；始终换新目录（`publish/win-x64-standalone-N`）。
 - **单实例互斥**：`Local\DeskGrid_SingleInstance_Mutex_v1`，旧进程在跑时新 exe 会弹"DeskGrid 已在后台运行"。
 - **开始按钮位置**：Dock XAML 里 `StartMenuButton` 已从 `SystemIconsPanel` 移到 `QuickToolsPanel` 第一个；QuickTools 计数从 3/4 改为 4/5，System 组 3/2 改为 2/1（`DockWindow.ComputeCurrentLayoutMetrics`），改布局时别忘同步 `DockLayoutMetrics` 的计数。
