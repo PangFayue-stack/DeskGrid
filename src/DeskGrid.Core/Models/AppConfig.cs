@@ -74,6 +74,12 @@ public sealed class AppConfig
 /// </summary>
 public sealed class StartMenuConfig
 {
+    /// <summary>
+    /// When true, the Dock Start button opens the custom Start panel.
+    /// When false, it triggers the native Windows Start menu (upstream behavior).
+    /// </summary>
+    public bool UseCustomStartPanel { get; set; } = true;
+
     public List<StartMenuItem> Items { get; set; } = [];
 }
 

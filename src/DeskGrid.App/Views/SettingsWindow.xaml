@@ -161,6 +161,16 @@
                         </StackPanel>
                     </RadioButton>
 
+                    <RadioButton x:Name="NavStartMenuRadio"
+                                 GroupName="SettingsNav"
+                                 Style="{StaticResource DgSettingsNavRadioStyle}"
+                                 Checked="OnNavSectionChanged">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE71D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBlock Text="开始菜单" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+
                     <RadioButton x:Name="NavBackupRadio"
                                  GroupName="SettingsNav"
                                  Style="{StaticResource DgSettingsNavRadioStyle}"
@@ -513,7 +523,30 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Section 3: 配置与备份 -->
+                <!-- Section 3: 开始菜单 -->
+                <ScrollViewer x:Name="StartMenuSection"
+                              Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              PanningMode="VerticalOnly"
+                              CanContentScroll="False"
+                              Padding="6,4,10,4">
+                    <StackPanel>
+                        <TextBlock Text="开始按钮行为" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="UseCustomStartPanelCheck"
+                                  Content="使用自制开始面板"
+                                  Margin="0,4,0,6"
+                                  Checked="OnSettingChanged"
+                                  Unchecked="OnSettingChanged"/>
+                        <TextBlock Text="开启后，点击 Dock 左侧的开始按钮将弹出 DeskGrid 自制开始面板；关闭后改为打开 Windows 原生开始菜单。"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="24,0,0,4"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Section 4: 配置与备份 -->
                 <ScrollViewer x:Name="BackupSection"
                               Visibility="Collapsed"
                               VerticalScrollBarVisibility="Auto"

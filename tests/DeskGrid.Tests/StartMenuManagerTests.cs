@@ -93,6 +93,53 @@ public sealed class StartMenuManagerTests
     }
 
     [TestFact]
+    public void UseCustomStartPanel_DefaultsTrue_AndRoundTrips()
+    {
+        var (configService, config, tempDir) = CreateTemp();
+        try
+        {
+            AssertEx.True(new StartMenuConfig().UseCustomStartPanel, "default keeps the custom Start panel enabled");
+            AssertEx.True(config.StartMenu.UseCustomStartPanel);
+
+            config.StartMenu.UseCustomStartPanel = false;
+            configService.Save(config);
+
+            var reloaded = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.False(reloaded.StartMenu.UseCustomStartPanel, "explicit false persists");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
+    public void UseCustomStartPanel_LegacyConfigWithoutField_DefaultsToTrue_AndNullStartMenuIsRepaired()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridStartMenuTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            var configService = new ConfigService(tempDir);
+            File.WriteAllText(configService.ConfigFilePath, "{ \"startMenu\": { \"items\": [] } }");
+
+            var legacy = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(legacy.StartMenu.UseCustomStartPanel, "legacy config without the field defaults to true");
+
+            File.WriteAllText(configService.ConfigFilePath, "{ \"startMenu\": null }");
+            var repaired = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(repaired.StartMenu is not null);
+            AssertEx.True(repaired.StartMenu?.UseCustomStartPanel == true);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
     public void ConfigSanitize_RepairsMissingStartMenuItemFields()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridStartMenuTests_" + Guid.NewGuid().ToString("N"));
