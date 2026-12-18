@@ -39,7 +39,8 @@ public partial class DockWindow : Window
     private readonly Action? _onHideControlCenter;
     private readonly Func<Window, bool>? _isControlCenterOpenOnDock;
     private readonly Func<bool>? _isSystemTrayPopupOpen;
-    private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleSystemTray;
+    private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleSystemTray;
+    private readonly Action<DisplayMonitorInfo>? _onOpenStartMenu;
     private readonly Action? _onFileDialogClosed;
     private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleStartPanel;
     private readonly Func<Window, bool>? _isStartPanelOpenOnDock;
@@ -146,9 +147,10 @@ public partial class DockWindow : Window
         Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleControlCenter = null,
         Action? onHideControlCenter = null,
         Func<Window, bool>? isControlCenterOpenOnDock = null,
-        Action<FrameworkElement, DisplayMonitorInfo>? onToggleSystemTray = null,
+        Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleSystemTray = null,
         Func<bool>? isSystemTrayPopupOpen = null,
         Action? onFileDialogClosed = null,
+        Action<DisplayMonitorInfo>? onOpenStartMenu = null,
         Action<FrameworkElement, DisplayMonitorInfo>? onToggleStartPanel = null,
         Func<Window, bool>? isStartPanelOpenOnDock = null,
         Action? onHideStartPanel = null)
@@ -173,6 +175,7 @@ public partial class DockWindow : Window
         _onToggleSystemTray = onToggleSystemTray;
         _isSystemTrayPopupOpen = isSystemTrayPopupOpen;
         _onFileDialogClosed = onFileDialogClosed;
+        _onOpenStartMenu = onOpenStartMenu;
         _onToggleStartPanel = onToggleStartPanel;
         _isStartPanelOpenOnDock = isStartPanelOpenOnDock;
         _onHideStartPanel = onHideStartPanel;
@@ -552,6 +555,41 @@ public partial class DockWindow : Window
             this,
             desktopOnly: desktopOnly,
             temporarilyTopmost: IsTemporarilyRevealed);
+    }
+
+    /// <summary>
+    /// Ensures this Dock stays visible, hit-testable, and promoted to HWND_TOPMOST after the
+    /// native system tray overflow closes so Explorer's Shell_TrayWnd wake cannot bury the Dock.
+    /// </summary>
+    public void EnsureVisibleAndTopmostAfterTrayDismiss()
+    {
+        if (_isClosed || !_appConfig.ShowDock || !_appConfig.Dock.Enabled)
+            return;
+
+        if (IsFullscreenHidden && !IsTemporarilyRevealed)
+            return;
+
+        if (_isTrayPeekDodging)
+        {
+            _isTrayPeekDodging = false;
+            IsHitTestVisible = true;
+            DesktopHostService.SetWindowClickThrough(this, clickThrough: false);
+        }
+
+        if (!IsVisible)
+            Show();
+
+        if (Opacity < 0.99)
+        {
+            CancelFadeAnimation();
+            Opacity = 1.0;
+        }
+
+        var desktopOnly = _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly;
+        if (!desktopOnly || IsTemporarilyRevealed)
+            DesktopHostService.PromoteDockToTopmost(this);
+        else
+            ApplyEffectiveLayerMode();
     }
 
     public void ApplySettings()
@@ -2734,10 +2772,24 @@ public partial class DockWindow : Window
         _onHideControlCenter?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
+        var targetMonitor = ResolveLiveTargetMonitor();
         if (_onToggleStartPanel is not null)
-            _onToggleStartPanel(StartMenuButton, _targetMonitor);
+            _onToggleStartPanel(StartMenuButton, targetMonitor);
+        else if (_onOpenStartMenu is not null)
+            _onOpenStartMenu(targetMonitor);
         else
-            SystemShellActionService.OpenStartMenu();
+            SystemShellActionService.OpenStartMenu(targetMonitor);
+    }
+
+    private DisplayMonitorInfo ResolveLiveTargetMonitor()
+    {
+        if (_targetMonitor.Handle != 0)
+            return _targetMonitor;
+
+        var liveHandle = DisplayMonitorService.GetWindowMonitorHandle(this);
+        return liveHandle != 0
+            ? _targetMonitor with { Handle = liveHandle }
+            : _targetMonitor;
     }
 
     private void OnToggleNativeIcons(object sender, RoutedEventArgs e)
@@ -2766,7 +2818,7 @@ public partial class DockWindow : Window
         _onHideStartPanel?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        _onToggleSystemTray?.Invoke(SystemTrayButton, _targetMonitor);
+        _onToggleSystemTray?.Invoke(SystemTrayButton, DockPill, _targetMonitor);
     }
 
     private void OnToggleBoxes(object sender, RoutedEventArgs e)
