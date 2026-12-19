@@ -1,6 +1,6 @@
 # DeskGrid 开发日志 / 交接文档
 
-> 更新：2026-12-17（本地定制分支 `start-panel`，基线为上游 v0.3.6 `2f50229`）
+> 更新：2026-12-19（本地定制分支 `start-panel`，基线为上游 v0.3.6 `2f50229`，已合并上游 v0.3.7 与 upstream/main）
 > 配套文件索引：[FILE_INDEX.md](FILE_INDEX.md)
 
 ---
@@ -13,7 +13,7 @@
 - 上游原版开始按钮只是模拟按一下 Win 键打开 Windows 自带开始菜单；定制目标：
   1. ✅ 自制开始面板：独立应用列表 + 添加应用 + 拖动排序（第一步，已完成并多轮美化）。
   2. ⬜ 拖两个图标合成文件夹，类安卓/iOS 体验（第二步，**尚未实现**，设计见 §5.1）。
-  3. ⬜ 偏好设置里自定义开始菜单图标大小（先评估：可行，约 0.5~1 小时，见 §5.2）。
+  3. ✅ 偏好设置里自定义开始菜单（设置 → 开始菜单：原生开始菜单开关 + 图标大小 20–44，见 §3.6）。
   4. ✅ 拖动体验美化（液态玻璃浮起副本、实时弹簧避让、胶囊落点、FLIP 落定）。
   5. ✅ 排查并缓解内存增长（见 §4）。
 
@@ -21,7 +21,7 @@
 
 ## 2. 当前进展（Git）
 
-分支 `start-panel`，基于 `2f50229 (release: v0.3.6)`：
+分支 `start-panel`，基于 `2f50229 (release: v0.3.6)`，后续合并上游 v0.3.7（`9206b17`）与 upstream/main（`7b1471b`）：
 
 | commit | 内容 |
 |---|---|
@@ -30,9 +30,24 @@
 | `337899b` | fix: smaller Start panel tiles, centred panel, Start button moved leftmost（图标缩小；面板改回水平居中；Dock 开始按钮移到左侧快捷工具组最前面） |
 | `2752e72` | polish: insertion-bar drag indicator, FLIP reorder animation, smaller tiles（落点改为间隙竖线；松手 FLIP；格子 64×70/图标 30；按下 0.96；等宽数字） |
 | `0deea93` | polish: live spring reorder preview, glass drag ghost, release WPF resources（拖动实时避让、玻璃浮起副本、重定向动画；关闭清理 + GC + trim + 图标像素桶） |
-| （本文档提交） | docs: 交接文档 CLAUDE.md / DEVLOG.md / FILE_INDEX.md |
+| `6a59dcc` | docs: 交接文档 CLAUDE.md / DEVLOG.md / FILE_INDEX.md |
+| `c118492` | release: v0.3.7（上游：自定义亚克力托盘弹窗、多显示器开始菜单 & 菜单重定位） |
+| `9206b17` | merge: upstream v0.3.7 into start-panel |
+| `a0f7113` | fix: fall back to native tray overflow on Windows 10（Win10 托盘溢出回退原生） |
+| `e9a457e` | fix: close native tray overflow when session is dismissed outside click or blur |
+| `92cb15d` | feat: add 开始菜单 settings section with native Start menu switch（设置 → 开始菜单；`UseCustomStartPanel`） |
+| `9951f27` | 更新配置 |
+| `4dbe45c` | fix: bound Start panel picker memory per PR review（选择页内存上限） |
+| `f600f9a` | feat: filter built-in apps in picker and add root remove mode（`InstalledAppFilter` + 根层移除模式） |
+| `6ec2607` | feat: add Start panel icon size setting and fix remove mode after delete（图标大小 20–44；删除后角标可点击） |
+| `cb8caa3` | fix: keep tray overflow open while cursor rests on the Dock ^ button |
+| `a2911b6` | perf: defer cooldown-blocked trims and trim idle working set（裁剪优化） |
+| `48f10d2` | feat: custom Start panel with independent app list, drag reorder and glass drag preview (#1)（开始面板 PR 合并） |
+| `5ab7292` | fix: avoid DWM topmost disruption by using click-through opacity for dock intellihide |
+| `b92c124` | feat(box): add virtualized list view mode with drag-reorder support（盒子虚拟化列表视图） |
+| `7b1471b` | Merge remote-tracking branch 'upstream/main' into start-panel |
 
-**测试**：`StartMenuManagerTests` 4 个 + 其余已有测试 = **126 个全过**（v0.3.7 合并后总数增至 126）。
+**测试**：**143 个全过**（2026-12-19 实测 0 失败；`StartMenuManagerTests` 8 个、`InstalledAppFilterTests` 5 个为新增）。
 **最新可执行文件**：`publish/win-x64-standalone-2/DeskGrid.exe`（已发布）。
 
 ---
@@ -114,6 +129,15 @@
 - 数量文本 `Typography.NumeralAlignment="Tabular"`。
 - **不要用 `DropShadowEffect`**（本地上游 README 明确把内存优化重点放在移除阴影特效；玻璃效果用分层 Border + 渐变）。
 
+### 3.6 开始菜单设置与增强（2026-12-18~19）
+
+- **设置页**：`SettingsWindow` 导航新增「开始菜单」（`NavStartMenuRadio`/`StartMenuSection`）：开关 `StartMenuConfig.UseCustomStartPanel`（默认 true；关闭后 Dock 开始按钮改调 `SystemShellActionService.OpenStartMenu` 打开原生开始菜单）+「应用图标 → 图标大小」滑条（20–44，默认 30，`StartMenuIconSizeSlider`）。
+- **图标大小**：`StartMenuConfig.IconSize` + `ClampIconSize`（Min 20 / Max 44 / Default 30），`Sanitize` 钳制；`StartPanelWindow` 启动时经 `ClampIconSize` 读取（xaml.cs 约 L317），根/选择页格子、拖拽幽灵、落点胶囊均按配置值计算几何。
+- **移除模式**（`f600f9a`/`6ec2607`）：根视图顶部 `RemoveModeButton`，开启后点格子/角标直接移除（`_removeInProgress` 防并发；拖拽、选择页、关闭期间互斥）；删除条目后重建的角标保持可命中。
+- **内置应用过滤**（`f600f9a`）：`InstalledAppFilter`（Win32/Services）在选择页隐藏 UWP 内置应用、帮助/卸载/安装器与管理工具条目；`InstalledAppCatalog` 默认枚举即应用过滤。
+- **选择页内存上限**（`4dbe45c`）：按 PR review 对 `PickerView` 做内存 bound。
+- **盒子虚拟化列表视图**（`b92c124`）：`DesktopBoxWindow` 新增虚拟化列表视图模式并支持拖拽重排。
+
 ---
 
 ## 4. 内存问题排查记录（2026-12-17）
@@ -132,6 +156,7 @@
 3. `App.ScheduleOverlayCleanup()`：`StartPanelWindow.Closed` 后 300ms 在后台线程 `GC.Collect(MaxGeneration, Forced, blocking:true, compacting:false)` → `GC.WaitForPendingFinalizers()` → 再 `GC.Collect` → `_memoryTrimmer.RequestTrim(200ms)`；1.5s 防抖。`_lastOverlayCleanupUtc` 在 UI 线程读写。
 4. 开始/选择页图标请求改按实际 DIP 尺寸取最小像素桶（去掉 `Math.Max(64, ...)`）。
 5. **待验证**：用户尚未反馈 `win-x64-standalone-4` 长时间内存表现。若仍上涨：下一步优先级（a）复用同一个 StartPanelWindow（隐藏而非 Close/重建）避免 WPF HwndSource 反复创建；（b）进一步缩小选择页图标加载（仅加载可视区/分页）；（c）排查 WPF/DWM 原生表面。
+6. 追加优化（`a2911b6`，2026-12-18）：`ProcessMemoryTrimmer` 推迟被冷却期挡住的裁剪并在空闲时裁剪工作集；用户侧验证仍待做（同上）。
 
 ---
 
@@ -156,17 +181,13 @@
    - 右键菜单：文件夹「重命名…」「移除文件夹」；子项「移出文件夹 / 移除」。
 4. **测试**：新增 `StartMenuManagerTests` 文件夹相关单测（合并、移动进出、排序、删除、Sanitize 兼容、JSON 往返），并跑全量测试。
 
-### 5.2 偏好设置里加开始菜单自定义（未实现，可行性已评估：容易）
+### 5.2 偏好设置里加开始菜单自定义（✅ 已实现，2026-12-18）
 
-- `StartMenuConfig` 加 `IconSize`（默认 30，建议 clamp 20~44）或 `TileScale`；`ConfigService.Sanitize` 里 enforce。
-- 设置窗口 `SettingsWindow`（现有导航：外观与桌面 / Dock 栏 / 配置与备份 / 关于与支持）可新增「开始菜单」导航页或放在「Dock 栏」内，放一个图标大小滑块（20–44px，或 小/中/大 三档）并实时写配置。
-- `StartPanelWindow` 目前尺寸硬编码在 XAML 样式（`Width/Height`）和代码（`BuildAppTile`、`BuildGhost`、`ComputeFinalIndex`、`_dragTileWidth/Height`、`PixelSize` 请求）。改为从 `_config.StartMenu.IconSize` 计算：块宽 = icon + 34、块高 = icon + 40、图标 = icon、选择页图标 = icon - 4，格子样式在 `BuildAppTile` 中按尺寸覆盖 `Width/Height`（或用资源动态），落点胶囊高度 `max(36, blockH-12)`，flip/动画几何全已从实际控件测量，自动适配。
-- 注意：设置窗口打开时开始面板会失焦关闭；下次打开读取新配置即可（不需要实时刷新打开中的面板；如需可调用 `SyncLiveState`）。
-- 加一个 `Sanitize` clamp 单测。
+已落地：设置 → 开始菜单（原生开始菜单开关 `UseCustomStartPanel` + 图标大小滑条 20–44，`IconSize` 经 `ClampIconSize`/`Sanitize` 钳制，含 4 个新增单测）。实现细节见 §3.6。
 
 ### 5.3 其他可选改进
 
-- `InstalledAppCatalog` 过滤 `.chm/.txt` 等帮助/卸载类链接，或分类排序（常见应用优先）。
+- ~~`InstalledAppCatalog` 过滤 `.chm/.txt` 等帮助/卸载类链接~~（已实现于 `f600f9a`，见 §3.6）；分类排序（常见应用优先）仍为可选改进。
 - 开始面板 `SyncLiveState()` 目前仅在 `App` 各处 `_controlCenterWindow?.SyncLiveState()` 后调用，处于可见且根视图时重载列表；若以后复用面板需更细粒度。
 - 用户此前询问过 Lucent vs Lucent-Obsidian（旧版 Tauri/WebView2 与新版原生 Rust）内存差异；与本仓库无直接代码关联，仅作背景：Lucent 2.x 有每 5 分钟 `SetProcessWorkingSetSizeEx` / `EmptyWorkingSet` 定时裁剪 + 弹窗关闭销毁 WebView2 + V8 堆 48MB 限制，主进程小但 WebView2 子进程另计；本仓库可借鉴周期性裁剪/空闲释放（见 §4 后续）。
 
@@ -186,3 +207,4 @@
 - 主题/材质：Win10 走 `DwmBackdropService.ApplyWin10AcrylicFallback`，Win11 走 `DWMWA_SYSTEMBACKDROP_TYPE`；`ApplyAcrylicPopupChrome` 是 ControlCenter 与开始面板共用的 Chrome 设置。
 - 本地 UI 调试时直接运行 exe 会隐藏原生任务栏；通过托盘「安全退出」恢复；若进程异常退出，`taskbar_hidden.flag` 会在下次启动恢复。
 - `publish/` 不在 git 跟踪中；`bin/` `obj/` 也已忽略。
+- **测试命令**：直接 `dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（旧文档里的 `"$HOME/.dotnet/dotnet.exe"` 路径在本机不存在）；当前 **143** 个 `[TestFact]`（2026-12-19 实测全过）。

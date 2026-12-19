@@ -8,7 +8,7 @@
 
 ## 一句话现状
 
-原生 WPF Dock 基础上新增了**自制开始面板**（独立应用列表、从已安装应用添加/移除、拖动排序带实时弹簧避让与液态玻璃浮起效果、运行按钮 + 电源四键），并修复了开始面板关闭后的 WPF 原生内存滞留。**下一步待做：拖拽合并成文件夹（第二步）**。
+原生 WPF Dock 基础上新增了**自制开始面板**（独立应用列表、从已安装应用添加/移除、拖动排序带实时弹簧避让与液态玻璃浮起效果、运行按钮 + 电源四键），并修复了开始面板关闭后的 WPF 原生内存滞留；开始菜单设置页已实现（原生开始菜单开关 + 图标大小 20–44）。**下一步待做：拖拽合并成文件夹（第二步）**。
 
 ## 环境与命令（重要）
 
@@ -20,8 +20,8 @@
 # 构建（必须 0 warning / 0 error）
 dotnet build DeskGrid.sln -c Release
 
-# 测试（131 个，全部通过）
-"$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
+# 测试（143 个，全部通过）
+dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
 
 # 发布自包含单文件 exe（旧 exe 正在运行时换个新输出目录，否则 GenerateBundle 会失败）
 dotnet publish src/DeskGrid.App/DeskGrid.App.csproj -c Release -r win-x64 \

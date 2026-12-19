@@ -31,13 +31,15 @@ DeskGrid/
 | `src/DeskGrid.App/App.xaml.cs` | 改 | 新增 `_startMenuManager`（两处初始化：`InitializeDomainAndUI` 与配置重载）；`_startPanelWindow` / `_lastStartPanelDeactivatedUtc`；`ToggleStartPanel` / `HideStartPanel` / `IsStartPanelOpenOnDock` / `OnStartPanelDismissed`；`ScheduleOverlayCleanup`（关闭后 GC+trim，字段 `_lastOverlayCleanupUtc`）；`CreateDockWindow` 多传 3 个开始面板回调；各处 `_startPanelWindow?.SyncLiveState()`；`OnExit` 关闭面板。 |
 | `src/DeskGrid.App/Views/DockWindow.xaml` | 改 | `StartMenuButton` 移到 `QuickToolsPanel` 第一个（在 `ToggleNativeIconsButton`/`ToggleBoxesButton` 之前）；`SystemIconsPanel` 只剩 `ControlCenterButton`/`SystemTrayButton`。 |
 | `src/DeskGrid.App/Views/DockWindow.xaml.cs` | 改 | 构造参数新增 `onToggleStartPanel` / `isStartPanelOpenOnDock` / `onHideStartPanel`；`HasActiveOverlay` 加入开始面板；`OnStartMenuClick` 调回调（无回调时回退 `SystemShellActionService.OpenStartMenu`）；`OnControlCenterClick`/`OnSystemTrayClick`/`CleanupBeforeClose`/`HideDock` 隐藏开始面板；`ComputeCurrentLayoutMetrics` 计数更新（快速工具 4/5，系统组 1/2）；按钮度量顺序更新。 |
-| `src/DeskGrid.Core/Models/AppConfig.cs` | 改 | `AppConfig.StartMenu`（`StartMenuConfig`）、`StartMenuConfig.Items`、`StartMenuItem`（Id/DisplayName/TargetPath/Arguments/AppKey/Kind）。 |
+| `src/DeskGrid.Core/Models/AppConfig.cs` | 改 | `AppConfig.StartMenu`（`StartMenuConfig`）：`Items`、`UseCustomStartPanel`（默认 true，false 时开始按钮打开原生开始菜单）、`IconSize`（20–44，默认 30）+ `ClampIconSize`；`StartMenuItem`（Id/DisplayName/TargetPath/Arguments/AppKey/Kind）。 |
 | `src/DeskGrid.Core/Services/ConfigService.cs` | 改 | `Sanitize` 新增 StartMenu 容错（null、空 TargetPath 移除、Id/DisplayName/AppKey 补齐、`BoxManager.CleanTargetPath`）。 |
 | `src/DeskGrid.Core/Services/StartMenuManager.cs` | 新增 | 开始菜单列表 CRUD/排序/去重/持久化：`Items`、`Contains`、`AddItem`、`RemoveItem`、`MoveItem`、`Changed`、`SaveAndNotify`。 |
-| `src/DeskGrid.Win32/Services/InstalledAppCatalog.cs` | 新增 | 已安装应用枚举：`InstalledAppEntry(DisplayName, TargetPath)`、`Enumerate()`（Shell COM `shell:AppsFolder` → 回退扫描 Start Menu `.lnk/.url`）、`NormalizeShellTarget`、排序去重。 |
+| `src/DeskGrid.Win32/Services/InstalledAppCatalog.cs` | 新增 | 已安装应用枚举：`InstalledAppEntry(DisplayName, TargetPath)`、`Enumerate()`（Shell COM `shell:AppsFolder` → 回退扫描 Start Menu `.lnk/.url`）、`NormalizeShellTarget`、排序去重；默认枚举即应用 `InstalledAppFilter` 过滤。 |
+| `src/DeskGrid.Win32/Services/InstalledAppFilter.cs` | 新增 | 内置应用过滤（`f600f9a`）：隐藏 UWP 内置应用、帮助/卸载/安装器与管理工具条目，选择页只留真实应用。 |
 | `src/DeskGrid.Win32/Services/SystemShellActionService.cs` | 改 | 新增 `OpenRunDialog()`（`keybd_event` 模拟 Win+R）。原 `OpenStartMenu()` 保留。 |
 | `src/DeskGrid.Win32/Interop/NativeMethods.cs` | 改 | 新增 `VK_R = 0x52`。 |
-| `tests/DeskGrid.Tests/StartMenuManagerTests.cs` | 新增 | 4 个测试：AddItem 去重/持久化、MoveItem 重排/clamp/持久化、RemoveItem、ConfigSanitize 修复缺失字段。 |
+| `tests/DeskGrid.Tests/StartMenuManagerTests.cs` | 新增 | 8 个测试：AddItem 去重/持久化、MoveItem 重排/clamp/持久化、RemoveItem、UseCustomStartPanel 默认值与旧配置容错、IconSize 默认/clamp/持久化、ConfigSanitize 修复缺失字段。 |
+| `tests/DeskGrid.Tests/InstalledAppFilterTests.cs` | 新增 | 5 个测试：内置应用隐藏规则（UWP/帮助卸载/管理工具）与 RemoveHidden 顺序保持。 |
 
 ---
 
@@ -50,7 +52,7 @@ DeskGrid/
 | `App.xaml` / `App.xaml.cs` | 单实例互斥、加载配置、创建 `BoxManager`/`DockManager`/`StartMenuManager`、生成各屏幕 `DockWindow`、`DesktopBoxWindow`、托盘 `TrayIconController`、`ControlCenterWindow`、`SettingsWindow`、全屏/边缘揭示定时器、系统任务栏隐藏恢复、内存裁剪请求 `_memoryTrimmer`、配置导入重载（`Reload...` 附近 ~L1728 会重建 managers）。 |
 | `Views/DockWindow.xaml(.cs)` | 底部/四边悬浮 Dock：快捷工具区、固定应用 `PinnedPanel`、运行区 `RunningPanel`（`DockMagnifyingPanel` 波浪放大）、控制中心/系统托盘/时钟/电源菜单、右键菜单（固定/取消固定/新建盒子等）、拖拽重排固定项（`DragReorderCalculator`）、智能避让/边缘揭示/全屏隐藏状态机、窗口追踪 + 图标加载。 |
 | `Views/DesktopBoxWindow.xaml(.cs)` | 桌面分区盒子（虚拟盒子/目录映射）。 |
-| `Views/SettingsWindow.xaml(.cs)` | 偏好设置窗口，左侧导航（外观与桌面 / Dock 栏 / 配置与备份 / 关于与支持），滑块/下拉/开关写入配置并回调 `_onSettingsApplied`。**未来加开始菜单图标大小设置在这里。** |
+| `Views/SettingsWindow.xaml(.cs)` | 偏好设置窗口，左侧导航（外观与桌面 / Dock 栏 / 配置与备份 / 关于与支持 / **开始菜单**），滑块/下拉/开关写入配置并回调 `_onSettingsApplied`。开始菜单区（`NavStartMenuRadio`/`StartMenuSection`）已实现：`UseCustomStartPanel` 开关 + 图标大小滑条（`StartMenuIconSizeSlider`，20–44）。 |
 | `Views/ControlCenterWindow.xaml(.cs)` + `ViewModels/ControlCenterViewModel.cs` | 亚克力 Bento 控制中心；**开始面板的 DWM Acrylic Chrome、失焦隐藏、隐藏后释放 HWND 的写法参考此窗口**。 |
 | `Views/WindowListPopup.xaml(.cs)` | 悬停窗口预览弹窗/DWM 缩略图（参考 `WindowListPopup` 的弹窗定位与关闭）。 |
 | `Controls/DockMagnifyingPanel.cs` | Dock 图标波浪放大（`RenderTransform`，空闲冻结）。 |
@@ -88,7 +90,7 @@ DeskGrid/
 | `Services/TaskbarService.cs` | 隐藏/恢复原生任务栏（`ABS_AUTOHIDE` + `SW_HIDE` + 1s watchdog + `taskbar_hidden.flag` 崩溃哨兵）、`BeginTemporaryTrayPeek` 等。 |
 | `Services/SystemTrayService.cs` | 托盘图标枚举/溢出面板。 |
 | `Services/WindowTrackerService.cs` | 枚举顶层窗口（`RegisterExcludedWindow` 供浮层排除自己，开始面板已注册）；Alt-Tab/切换窗口辅助。 |
-| `Services/ProcessMemoryTrimmer.cs` | 事件驱动的工作集裁剪（1800ms 防抖 / 15s 冷却 / `SetProcessWorkingSetSizeEx`）；`App.ScheduleOverlayCleanup` 会调用 `RequestTrim`。 |
+| `Services/ProcessMemoryTrimmer.cs` | 事件驱动的工作集裁剪（1800ms 防抖 / 15s 冷却 / `SetProcessWorkingSetSizeEx`）；`App.ScheduleOverlayCleanup` 会调用 `RequestTrim`；`a2911b6` 起推迟被冷却期挡住的裁剪并在空闲时裁剪工作集。 |
 | `Services/DesktopHostService.cs` | 桌面宿主/层级、Dock 窗口样式（`ConfigureFloatingDockWindow`、`ApplyDockLayerMode`、`SetWindowClickThrough`）。 |
 | `Services/DwmThumbnailService.cs` | 窗口预览缩略图。 |
 | `NativeDesktopIconService.cs`、`FocusModeService`、以及 Core 里的 `DesktopWatcherService.cs` 等 | 桌面图标隐藏/监听/专注模式等。 |
@@ -99,8 +101,9 @@ DeskGrid/
 | 文件 | 说明 |
 |---|---|
 | `Program.cs` | 手写测试运行器：扫描所有带 `[TestFact]` 的公开实例/静态方法（支持 `async Task`），打印 PASS/FAIL 与 Summary，失败返回非零退出码。 |
-| `StartMenuManagerTests.cs` | 本次新增 4 个测试。 |
-| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 122 个测试（全过）。 |
+| `StartMenuManagerTests.cs` | 本次新增 8 个测试（含 UseCustomStartPanel / IconSize）。 |
+| `InstalledAppFilterTests.cs` | 本次新增 5 个测试（内置应用过滤规则）。 |
+| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 130 个测试（全过；v0.3.7 合并后）。全部 143 个测试 2026-12-19 实测通过。 |
 
 ---
 
