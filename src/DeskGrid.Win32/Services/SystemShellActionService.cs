@@ -596,6 +596,9 @@ public static class SystemShellActionService
 
     public static bool OpenVolumeMixer() => LaunchShellUri("ms-settings:apps-volume");
 
+    /// <summary>Opens the Windows Settings app (ms-settings:) — used by the Start panel settings button.</summary>
+    public static bool OpenSystemSettings() => LaunchShellUri("ms-settings:");
+
     private static bool LaunchShellUri(string uri)
     {
         try

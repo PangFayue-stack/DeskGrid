@@ -45,6 +45,12 @@ public partial class StartPanelWindow : Window
         public required Brush GhostBorder { get; init; }
         public required Brush Indicator { get; init; }
         public required Brush IndicatorGlow { get; init; }
+        public required Brush ChipActive { get; init; }
+        public required Brush ChipActiveBorder { get; init; }
+        public required Brush ChipDrop { get; init; }
+        public required Brush ToastBackground { get; init; }
+        public required Brush ToastBorder { get; init; }
+        public required Brush ToastUndo { get; init; }
     }
 
     private static readonly ThemeBrushSet DarkBrushSet = new()
@@ -66,7 +72,13 @@ public partial class StartPanelWindow : Window
         GhostGlow = CreateFrozenBrush(Color.FromArgb(0x3D, 0x6C, 0xD4, 0xFF)),
         GhostBorder = CreateFrozenBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)),
         Indicator = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF)),
-        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x4D, 0x6C, 0xD4, 0xFF))
+        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x4D, 0x6C, 0xD4, 0xFF)),
+        ChipActive = CreateFrozenBrush(Color.FromArgb(0x33, 0x0A, 0x84, 0xFF)),
+        ChipActiveBorder = CreateFrozenBrush(Color.FromArgb(0x73, 0x0A, 0x84, 0xFF)),
+        ChipDrop = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+        ToastBackground = CreateFrozenBrush(Color.FromArgb(0xE6, 0x1B, 0x1F, 0x27)),
+        ToastBorder = CreateFrozenBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+        ToastUndo = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF))
     };
 
     private static readonly ThemeBrushSet LightBrushSet = new()
@@ -88,7 +100,13 @@ public partial class StartPanelWindow : Window
         GhostGlow = CreateFrozenBrush(Color.FromArgb(0x2E, 0x0A, 0x84, 0xFF)),
         GhostBorder = CreateFrozenBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00)),
         Indicator = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
-        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF))
+        IndicatorGlow = CreateFrozenBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF)),
+        ChipActive = CreateFrozenBrush(Color.FromArgb(0x33, 0x0A, 0x84, 0xFF)),
+        ChipActiveBorder = CreateFrozenBrush(Color.FromArgb(0x73, 0x0A, 0x84, 0xFF)),
+        ChipDrop = CreateFrozenBrush(Color.FromRgb(0x00, 0x68, 0xD1)),
+        ToastBackground = CreateFrozenBrush(Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF)),
+        ToastBorder = CreateFrozenBrush(Color.FromArgb(0x1F, 0x0F, 0x17, 0x2A)),
+        ToastUndo = CreateFrozenBrush(Color.FromRgb(0x00, 0x68, 0xD1))
     };
 
     private sealed class TileEntry
@@ -98,6 +116,15 @@ public partial class StartPanelWindow : Window
         public required Image Icon { get; init; }
         public Button? RemoveBadge { get; init; }
         public bool IconLoaded { get; set; }
+    }
+
+    /// <summary>One built category pill ("Apps" or a user category). Every pill is a drop target.</summary>
+    private sealed class CategoryTabRef
+    {
+        public required RadioButton Chip { get; init; }
+        public required TextBlock Label { get; init; }
+        /// <summary>Null for the "Apps" pill (uncategorized items); the category id otherwise.</summary>
+        public string? CategoryId { get; init; }
     }
 
     private sealed class PickerEntry
@@ -249,6 +276,10 @@ public partial class StartPanelWindow : Window
 
     private const int PickerChunkSize = 40;
     private const double PickerScrollLoadThreshold = 120.0;
+    private const string DragDropChipTag = "Drop";
+    private const string DragChipTag = "Drag";
+    private const int CategoryEntranceTileCount = 8;
+    private const double CategoryChipGap = 6.0;
 
     private readonly AppConfig _config;
     private readonly StartMenuManager _startMenuManager;
@@ -310,6 +341,41 @@ public partial class StartPanelWindow : Window
     private DropIndicatorAdorner? _dropAdorner;
     private AdornerLayer? _dragAdornerLayer;
     private long _lastDragEndedAt;
+
+    // Start-menu category state (the "Apps" tab = null; otherwise the selected category id)
+    private string? _selectedCategoryId;
+    private readonly List<CategoryTabRef> _categoryTabs = [];
+    private CategoryTabRef? _dragDropTab;
+
+    // Inline category-name editing
+    private string? _editingCategoryId;
+    private TextBox? _categoryEditBox;
+    private string? _editingCategoryOriginalName;
+    private bool _finishingCategoryEdit;
+
+    // Category chip drag-reorder
+    private RadioButton? _chipDragCandidate;
+    private Point _chipDragStartPoint;
+    private bool _isChipDragging;
+    private bool _endingChipDrag;
+    private RadioButton? _chipDragChip;
+    private CategoryTabRef? _chipDragTab;
+    private List<CategoryTabRef> _chipDragTabs = [];
+    private readonly List<double> _chipSlotCenters = [];
+    private readonly List<double> _chipSlotWidths = [];
+    private int _chipDragIndex = -1;
+    private int _chipPreviewIndex = -1;
+    private double _chipDragGrabOffsetX;
+    private double _chipDragRestCenterX;
+    private ScaleTransform? _chipDragScale;
+    private TranslateTransform? _chipDragTranslate;
+    private long _lastChipDragEndedAt;
+
+    // Category deletion toast (capsule above the footer with undo)
+    private long _menuActionInvokedAt;
+    private CategoryRemovalSnapshot? _pendingCategoryUndo;
+    private DispatcherTimer? _categoryToastTimer;
+    private int _categoryToastAnimationVersion;
 
     public bool IsPermanentlyClosed => _isClosingPermanently;
 
@@ -391,8 +457,15 @@ public partial class StartPanelWindow : Window
         if (_contextMenuOpen || _isModalOpen)
             return;
 
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+        if (_isChipDragging)
+            EndChipDrag(commit: false);
         if (_isDragging)
             CancelDrag();
+        StopCategoryToastTimer();
+        _pendingCategoryUndo = null;
+        ResetCategoryToastVisual();
 
         var wasVisible = IsVisible;
         if (wasVisible)
@@ -425,6 +498,10 @@ public partial class StartPanelWindow : Window
             return;
         _isClosingPermanently = true;
 
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+        if (_isChipDragging)
+            EndChipDrag(commit: false);
         CancelDrag();
         CancelRootIconLoads();
         CancelPickerIconLoads();
@@ -438,6 +515,7 @@ public partial class StartPanelWindow : Window
         try
         {
             PinnedPanel.Children.Clear();
+            CategoryTabPanel.Children.Clear();
             PickerPanel.Children.Clear();
             PinnedPanel.UpdateLayout();
         }
@@ -445,6 +523,18 @@ public partial class StartPanelWindow : Window
         {
             // Best-effort cleanup
         }
+        _categoryTabs.Clear();
+        _dragDropTab = null;
+        _selectedCategoryId = null;
+        _editingCategoryId = null;
+        _categoryEditBox = null;
+        _editingCategoryOriginalName = null;
+        _finishingCategoryEdit = false;
+        ResetChipDragState();
+        _categoryToastAnimationVersion++;
+        StopCategoryToastTimer();
+        _pendingCategoryUndo = null;
+        ResetCategoryToastVisual();
         _rootEntries.Clear();
         _pickerEntries.Clear();
         _pickerFiltered.Clear();
@@ -526,6 +616,12 @@ public partial class StartPanelWindow : Window
         Resources["SpGhostBorderBrush"] = palette.GhostBorder;
         Resources["SpIndicatorBrush"] = palette.Indicator;
         Resources["SpIndicatorGlowBrush"] = palette.IndicatorGlow;
+        Resources["SpChipActiveBrush"] = palette.ChipActive;
+        Resources["SpChipActiveBorderBrush"] = palette.ChipActiveBorder;
+        Resources["SpChipDropBrush"] = palette.ChipDrop;
+        Resources["SpToastBrush"] = palette.ToastBackground;
+        Resources["SpToastBorderBrush"] = palette.ToastBorder;
+        Resources["SpToastUndoBrush"] = palette.ToastUndo;
     }
 
     // ===================================================================== Root view
@@ -571,10 +667,14 @@ public partial class StartPanelWindow : Window
             ApplyFilter();
     }
 
-    private void ReloadStartItems()
+    private void ReloadStartItems(bool rebuildTabs = true, bool animateEntrance = false)
     {
         if (_isDragging)
             CancelDrag();
+        if (_isChipDragging)
+            EndChipDrag(commit: false);
+        if (rebuildTabs && _editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
 
         CancelRootIconLoads();
         var cts = new CancellationTokenSource();
@@ -583,9 +683,17 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
+        if (rebuildTabs || _categoryTabs.Count == 0)
+            RebuildCategoryTabs();
+        else
+            UpdateCategoryChipSelection();
+
         var pixelSize = ShellIconService.ComputePhysicalIconPixels(CurrentIconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
         foreach (var item in _startMenuManager.Items)
         {
+            if (!MatchesSelectedCategory(item))
+                continue;
+
             var (tile, iconImage, fallbackText, _, removeBadge) = BuildAppTile(item.DisplayName, isPicker: false);
             var entry = new TileEntry { Item = item, Tile = tile, Icon = iconImage, RemoveBadge = removeBadge };
             tile.Tag = entry;
@@ -629,7 +737,7 @@ public partial class StartPanelWindow : Window
             removeItem.Click += (_, _) =>
             {
                 _startMenuManager.RemoveItem(item.Id);
-                ReloadStartItems();
+                ReloadStartItems(rebuildTabs: false);
             };
             menu.Items.Add(removeItem);
             tile.ContextMenu = menu;
@@ -650,6 +758,8 @@ public partial class StartPanelWindow : Window
         }
 
         ApplyFilter();
+        if (animateEntrance)
+            AnimateCategorySwitchEntrance();
     }
 
     private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name, Button? RemoveBadge) BuildAppTile(string displayName, bool isPicker)
@@ -842,13 +952,11 @@ public partial class StartPanelWindow : Window
                 visibleCount++;
         }
 
-        PinnedCountText.Text = _rootEntries.Count > 0
-            ? (query.Length == 0 ? $"{_rootEntries.Count} 个" : $"{visibleCount} / {_rootEntries.Count} 个")
-            : string.Empty;
-
         if (_rootEntries.Count == 0)
         {
-            EmptyHint.Text = "还没有应用。点击右上角「添加」选择已安装的应用或浏览文件，也可以用鼠标拖动图标调整顺序。";
+            EmptyHint.Text = _selectedCategoryId is null
+                ? "还没有应用。点击下方 ＋ 按钮选择已安装的应用或浏览文件，也可以用鼠标拖动图标调整顺序。"
+                : "这个分类还没有应用。切到「应用」页，把应用拖到上方的分类标签即可归类。";
             EmptyHint.Visibility = Visibility.Visible;
         }
         else if (visibleCount == 0)
@@ -864,6 +972,1204 @@ public partial class StartPanelWindow : Window
         RemoveModeButton.IsEnabled = _rootEntries.Count > 0;
         if (_rootEntries.Count == 0 && _removeMode)
             ResetRemoveModeState();
+    }
+
+    // ===================================================================== Start menu categories
+
+    /// <summary>True when the item belongs to the currently selected tab ("Apps" = no category).</summary>
+    private bool MatchesSelectedCategory(StartMenuItem item) =>
+        string.IsNullOrWhiteSpace(_selectedCategoryId)
+            ? string.IsNullOrWhiteSpace(item.CategoryId)
+            : string.Equals(item.CategoryId, _selectedCategoryId, StringComparison.Ordinal);
+
+    /// <summary>Rebuilds the category pills: the "Apps" pill followed by one pill per category.</summary>
+    private void RebuildCategoryTabs()
+    {
+        // Drop a selection that points at a category which no longer exists (e.g. config reload).
+        if (_selectedCategoryId is not null &&
+            !_startMenuManager.Categories.Any(c => string.Equals(c.Id, _selectedCategoryId, StringComparison.Ordinal)))
+        {
+            _selectedCategoryId = null;
+        }
+
+        CategoryTabPanel.Children.Clear();
+        _categoryTabs.Clear();
+
+        AddCategoryChip("应用", categoryId: null, onClick: () => SelectCategoryTab(null));
+
+        foreach (var category in _startMenuManager.Categories)
+        {
+            var categoryId = category.Id;
+            AddCategoryChip(category.Name, categoryId,
+                onClick: () => SelectCategoryTab(categoryId),
+                contextMenu: BuildCategoryContextMenu(categoryId));
+        }
+
+        ScrollSelectedChipIntoView();
+    }
+
+    private void AddCategoryChip(string text, string? categoryId, Action onClick, ContextMenu? contextMenu = null)
+    {
+        var label = new TextBlock
+        {
+            Text = text,
+            MaxWidth = 152,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var chip = new RadioButton
+        {
+            Style = (Style)FindResource("SpCategoryChipStyle"),
+            Content = label,
+            GroupName = "StartCategoryChip",
+            IsChecked = string.Equals(categoryId, _selectedCategoryId, StringComparison.Ordinal),
+            Margin = new Thickness(0, 0, CategoryChipGap, 0)
+        };
+        var tabRef = new CategoryTabRef { Chip = chip, CategoryId = categoryId, Label = label };
+        if (categoryId is not null)
+            UpdateCategoryChipToolTip(tabRef);
+
+        chip.Click += (_, _) =>
+        {
+            if (_isChipDragging || Environment.TickCount64 - _lastChipDragEndedAt < 250)
+                return;
+            if (_editingCategoryId is not null &&
+                string.Equals(_editingCategoryId, categoryId, StringComparison.Ordinal))
+                return;
+
+            AnimateChipPop(chip);
+            // Clicking the already-selected custom category again starts inline rename.
+            if (categoryId is not null &&
+                string.Equals(_selectedCategoryId, categoryId, StringComparison.Ordinal))
+            {
+                BeginCategoryEdit(categoryId, select: false);
+                return;
+            }
+            onClick();
+        };
+        if (categoryId is not null)
+        {
+            chip.PreviewMouseLeftButtonDown += OnCategoryChipPreviewMouseDown;
+            chip.PreviewMouseMove += OnCategoryChipPreviewMouseMove;
+            chip.PreviewMouseLeftButtonUp += OnCategoryChipPreviewMouseUp;
+            chip.LostMouseCapture += OnCategoryChipLostCapture;
+        }
+        if (contextMenu is not null)
+            chip.ContextMenu = contextMenu;
+
+        CategoryTabPanel.Children.Add(chip);
+        _categoryTabs.Add(tabRef);
+    }
+
+    private static void UpdateCategoryChipToolTip(CategoryTabRef tab)
+    {
+        if (tab.CategoryId is null)
+            return;
+        tab.Chip.ToolTip = $"{tab.Label.Text}\n再次点击重命名 · 右键更多";
+    }
+
+    /// <summary>Syncs the checked state of the existing pills without rebuilding them.</summary>
+    private void UpdateCategoryChipSelection()
+    {
+        foreach (var tab in _categoryTabs)
+            tab.Chip.IsChecked = string.Equals(tab.CategoryId, _selectedCategoryId, StringComparison.Ordinal);
+    }
+
+    private void ScrollSelectedChipIntoView()
+    {
+        var selected = _categoryTabs.FirstOrDefault(t => t.Chip.IsChecked == true);
+        if (selected is null)
+            return;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (_isClosingPermanently)
+                return;
+            try { selected.Chip.BringIntoView(); } catch { }
+        });
+    }
+
+    private ContextMenu BuildCategoryContextMenu(string categoryId)
+    {
+        var menu = ThemePalette.CreateThemedContextMenu();
+        menu.Opened += (_, _) => _contextMenuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            _contextMenuOpen = false;
+            // Defer: a menu click (rename / delete) runs around the same time; let its handler
+            // record the action before deciding whether to dismiss the panel.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (Environment.TickCount64 - _menuActionInvokedAt < 600)
+                    return;
+                if (!_isClosingPermanently && IsVisible && !IsActive &&
+                    _editingCategoryId is null && !_isModalOpen)
+                {
+                    PressDeactivation();
+                }
+            });
+        };
+
+        var renameItem = new MenuItem { Header = "重命名" };
+        renameItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            BeginCategoryEdit(categoryId, select: true);
+        };
+        menu.Items.Add(renameItem);
+
+        var deleteItem = new MenuItem { Header = "删除分类" };
+        deleteItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            DeleteCategory(categoryId);
+        };
+        menu.Items.Add(deleteItem);
+
+        return menu;
+    }
+
+    private void SelectCategoryTab(string? categoryId)
+    {
+        if (string.Equals(_selectedCategoryId, categoryId, StringComparison.Ordinal))
+            return;
+
+        _selectedCategoryId = categoryId;
+        if (SearchBox.Text.Length > 0)
+            SearchBox.Text = string.Empty; // a stale filter would hide the new category's apps
+        UpdateCategoryChipSelection();
+        ReloadStartItems(rebuildTabs: false, animateEntrance: true);
+        ScrollSelectedChipIntoView();
+    }
+
+    /// <summary>Moves the drag-time "drop here" highlight (Tag="Drop") to the given pill.</summary>
+    private void SetDragTabHighlight(CategoryTabRef? tab)
+    {
+        if (ReferenceEquals(_dragDropTab, tab))
+            return;
+
+        if (_dragDropTab is not null)
+            _dragDropTab.Chip.Tag = null;
+        _dragDropTab = tab;
+        if (tab is not null)
+            tab.Chip.Tag = DragDropChipTag;
+    }
+
+    /// <summary>Finds the drop-target pill under a pointer given in PinnedPanel coordinates.</summary>
+    private CategoryTabRef? FindDropTabAt(Point pointer)
+    {
+        // Pills scrolled out of the chip row are clipped visually but keep their layout rect;
+        // reject pointers outside the row's viewport so hidden pills cannot be "hit".
+        if (CategoryTabScrollViewer.ActualWidth <= 0 || CategoryTabScrollViewer.ActualHeight <= 0)
+            return null;
+        var viewportOrigin = CategoryTabScrollViewer.TranslatePoint(new Point(0, 0), PinnedPanel);
+        var viewport = new Rect(viewportOrigin.X, viewportOrigin.Y,
+            CategoryTabScrollViewer.ActualWidth, CategoryTabScrollViewer.ActualHeight);
+        if (!viewport.Contains(pointer))
+            return null;
+
+        foreach (var tab in _categoryTabs)
+        {
+            var chip = tab.Chip;
+            if (chip.ActualWidth <= 0 || chip.ActualHeight <= 0)
+                continue;
+
+            var origin = chip.TranslatePoint(new Point(0, 0), PinnedPanel);
+            if (new Rect(origin.X, origin.Y, chip.ActualWidth, chip.ActualHeight).Contains(pointer))
+                return tab;
+        }
+        return null;
+    }
+
+    private void OnCategoryTabsMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (CategoryTabScrollViewer.ScrollableWidth <= 0.5)
+            return;
+
+        CategoryTabScrollViewer.ScrollToHorizontalOffset(
+            CategoryTabScrollViewer.HorizontalOffset - e.Delta * 0.5);
+        e.Handled = true;
+    }
+
+    private void OnAddCategoryTabClick(object sender, RoutedEventArgs e)
+    {
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+
+        if (_startMenuManager.Categories.Count >= StartMenuConfig.MaxCategoryCount)
+        {
+            ShowCategoryToast($"最多只能创建 {StartMenuConfig.MaxCategoryCount} 个分类", null);
+            return;
+        }
+
+        var category = _startMenuManager.AddCategory(CreateDefaultCategoryName());
+        if (category is null)
+            return;
+
+        _selectedCategoryId = category.Id;
+        if (SearchBox.Text.Length > 0)
+            SearchBox.Text = string.Empty;
+        ReloadStartItems(rebuildTabs: true, animateEntrance: true);
+        ScrollSelectedChipIntoView();
+        BeginCategoryEdit(category.Id, select: false);
+    }
+
+    private string CreateDefaultCategoryName()
+    {
+        const string baseName = "新分类";
+        if (!_startMenuManager.Categories.Any(c => string.Equals(c.Name, baseName, StringComparison.OrdinalIgnoreCase)))
+            return baseName;
+
+        for (var i = 2; i < 1000; i++)
+        {
+            var candidate = $"{baseName} {i}";
+            if (!_startMenuManager.Categories.Any(c => string.Equals(c.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+                return candidate;
+        }
+        return baseName;
+    }
+
+    /// <summary>
+    /// Deletes the category immediately and offers a 5-second undo toast above the footer
+    /// (no confirmation dialog; the snapshot keeps the category order and affected items).
+    /// </summary>
+    private void DeleteCategory(string categoryId)
+    {
+        var snapshot = _startMenuManager.RemoveCategoryWithSnapshot(categoryId);
+        if (snapshot is null)
+            return;
+
+        var wasSelected = string.Equals(_selectedCategoryId, categoryId, StringComparison.Ordinal);
+        if (wasSelected)
+            _selectedCategoryId = null;
+        ReloadStartItems(rebuildTabs: true, animateEntrance: wasSelected);
+        ShowCategoryToast($"已删除「{snapshot.Name}」", snapshot);
+    }
+
+    private void ShowCategoryToast(string message, CategoryRemovalSnapshot? undoSnapshot)
+    {
+        _pendingCategoryUndo = undoSnapshot;
+        _categoryToastAnimationVersion++;
+        StopCategoryToastTimer();
+
+        CategoryToastText.Text = message;
+        var canUndo = undoSnapshot is not null;
+        CategoryToastSeparator.Visibility = canUndo ? Visibility.Visible : Visibility.Collapsed;
+        CategoryToastUndoButton.Visibility = canUndo ? Visibility.Visible : Visibility.Collapsed;
+
+        CategoryToast.Visibility = Visibility.Visible;
+        CategoryToast.IsHitTestVisible = true;
+
+        var translate = new TranslateTransform(0, 8);
+        var scale = new ScaleTransform(0.92, 0.92);
+        var group = new TransformGroup();
+        group.Children.Add(scale);
+        group.Children.Add(translate);
+        CategoryToast.RenderTransform = group;
+
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            CategoryToast.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                });
+            var easeX = new BackEase { Amplitude = 0.22, EasingMode = EasingMode.EaseOut };
+            var easeY = new BackEase { Amplitude = 0.22, EasingMode = EasingMode.EaseOut };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = easeX
+            });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = easeY
+            });
+            translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new PowerEase { Power = 3.0, EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            CategoryToast.BeginAnimation(UIElement.OpacityProperty, null);
+            CategoryToast.Opacity = 1;
+            CategoryToast.RenderTransform = Transform.Identity;
+        }
+
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(canUndo ? 5 : 3)
+        };
+        timer.Tick += (_, _) =>
+        {
+            StopCategoryToastTimer();
+            BeginHideCategoryToast(clearPending: true);
+        };
+        _categoryToastTimer = timer;
+        timer.Start();
+
+        if (!IsActive && IsVisible)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (!_isClosingPermanently && IsVisible && !IsActive)
+                {
+                    try { Activate(); } catch { }
+                }
+            });
+        }
+    }
+
+    private void OnCategoryToastUndoClick(object sender, RoutedEventArgs e)
+    {
+        var snapshot = _pendingCategoryUndo;
+        if (snapshot is null)
+            return;
+
+        if (!_startMenuManager.RestoreCategory(snapshot))
+        {
+            ShowCategoryToast($"无法撤销：已达 {StartMenuConfig.MaxCategoryCount} 个分类上限", null);
+            return;
+        }
+
+        StopCategoryToastTimer();
+        BeginHideCategoryToast(clearPending: true);
+
+        _selectedCategoryId = snapshot.CategoryId;
+        if (SearchBox.Text.Length > 0)
+            SearchBox.Text = string.Empty;
+        ReloadStartItems(rebuildTabs: true, animateEntrance: true);
+        ScrollSelectedChipIntoView();
+    }
+
+    private void StopCategoryToastTimer()
+    {
+        var timer = _categoryToastTimer;
+        _categoryToastTimer = null;
+        if (timer is not null)
+        {
+            timer.Stop();
+        }
+    }
+
+    private void BeginHideCategoryToast(bool clearPending)
+    {
+        if (clearPending)
+            _pendingCategoryUndo = null;
+
+        if (CategoryToast.Visibility != Visibility.Visible)
+            return;
+
+        _categoryToastAnimationVersion++;
+        var version = _categoryToastAnimationVersion;
+        StopCategoryToastTimer();
+        CategoryToast.IsHitTestVisible = false;
+
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            ResetCategoryToastVisual();
+            return;
+        }
+
+        var fade = new DoubleAnimation(CategoryToast.Opacity, 0, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (version != _categoryToastAnimationVersion)
+                return;
+            ResetCategoryToastVisual();
+        };
+        CategoryToast.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
+
+    private void ResetCategoryToastVisual()
+    {
+        try
+        {
+            CategoryToast.BeginAnimation(UIElement.OpacityProperty, null);
+            if (CategoryToast.RenderTransform is TransformGroup group)
+            {
+                foreach (var child in group.Children)
+                {
+                    if (child is ScaleTransform scale)
+                    {
+                        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    }
+                    else if (child is TranslateTransform translate)
+                    {
+                        translate.BeginAnimation(TranslateTransform.YProperty, null);
+                    }
+                }
+            }
+            CategoryToast.RenderTransform = Transform.Identity;
+            CategoryToast.Opacity = 0;
+            CategoryToast.Visibility = Visibility.Collapsed;
+            CategoryToast.IsHitTestVisible = false;
+        }
+        catch
+        {
+            // Best-effort cleanup
+        }
+    }
+
+    // ===================================================================== Inline category editing
+
+    private void BeginCategoryEdit(string categoryId, bool select)
+    {
+        _chipDragCandidate = null;
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+
+        if (select && !string.Equals(_selectedCategoryId, categoryId, StringComparison.Ordinal))
+            SelectCategoryTab(categoryId);
+
+        var tab = _categoryTabs.FirstOrDefault(t => string.Equals(t.CategoryId, categoryId, StringComparison.Ordinal));
+        if (tab is null)
+            return;
+
+        var box = new TextBox
+        {
+            Style = (Style)FindResource("SpChipEditTextBoxStyle"),
+            Text = tab.Label.Text,
+            MaxLength = StartMenuManager.MaxCategoryNameLength
+        };
+        _editingCategoryId = categoryId;
+        _editingCategoryOriginalName = tab.Label.Text;
+        _categoryEditBox = box;
+        tab.Chip.Content = box;
+        box.KeyDown += OnCategoryEditKeyDown;
+        box.LostKeyboardFocus += OnCategoryEditLostFocus;
+
+        if (!IsActive)
+        {
+            try { Activate(); } catch { }
+        }
+
+        ScrollSelectedChipIntoView();
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_isClosingPermanently || !ReferenceEquals(_categoryEditBox, box))
+                return;
+            try
+            {
+                if (!IsActive)
+                    Activate();
+                box.Focus();
+                Keyboard.Focus(box);
+                box.SelectAll();
+            }
+            catch
+            {
+                // Best-effort focus
+            }
+        });
+    }
+
+    private void OnCategoryEditKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_finishingCategoryEdit || !ReferenceEquals(sender, _categoryEditBox))
+            return;
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            FinishCategoryEdit(commit: true);
+        }
+        else if (e.Key == Key.Space)
+        {
+            // Insert manually so the key never bubbles to the RadioButton and toggles it.
+            e.Handled = true;
+            if (sender is TextBox box && box.Text.Length < box.MaxLength)
+            {
+                var caret = box.CaretIndex;
+                box.Text = box.Text.Insert(caret, " ");
+                box.CaretIndex = caret + 1;
+            }
+        }
+    }
+
+    private void OnCategoryEditLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_finishingCategoryEdit || !ReferenceEquals(sender, _categoryEditBox))
+            return;
+        FinishCategoryEdit(commit: true);
+    }
+
+    /// <summary>
+    /// Ends inline editing in place (no chip rebuild): commits the typed name (blank keeps the
+    /// previous name) or restores it on cancel, then swaps the TextBox back for the TextBlock.
+    /// </summary>
+    private void FinishCategoryEdit(bool commit)
+    {
+        if (_editingCategoryId is null || _categoryEditBox is null || _finishingCategoryEdit)
+            return;
+
+        _finishingCategoryEdit = true;
+        try
+        {
+            var categoryId = _editingCategoryId;
+            var box = _categoryEditBox;
+            var tab = _categoryTabs.FirstOrDefault(t => string.Equals(t.CategoryId, categoryId, StringComparison.Ordinal));
+            if (tab is not null)
+            {
+                if (commit)
+                {
+                    var newName = box.Text.Trim();
+                    if (newName.Length > 0 && !string.Equals(newName, tab.Label.Text, StringComparison.Ordinal))
+                    {
+                        if (_startMenuManager.RenameCategory(categoryId, newName))
+                        {
+                            var stored = _startMenuManager.Categories
+                                .FirstOrDefault(c => string.Equals(c.Id, categoryId, StringComparison.Ordinal))?.Name;
+                            if (!string.IsNullOrEmpty(stored))
+                                tab.Label.Text = stored;
+                            UpdateCategoryChipToolTip(tab);
+                        }
+                    }
+                }
+                else if (_editingCategoryOriginalName is not null)
+                {
+                    tab.Label.Text = _editingCategoryOriginalName;
+                    UpdateCategoryChipToolTip(tab);
+                }
+
+                if (!ReferenceEquals(tab.Chip.Content, tab.Label))
+                    tab.Chip.Content = tab.Label;
+            }
+        }
+        finally
+        {
+            _finishingCategoryEdit = false;
+            _editingCategoryId = null;
+            _categoryEditBox = null;
+            _editingCategoryOriginalName = null;
+        }
+    }
+
+    // ===================================================================== Category chip drag-reorder
+
+    private void OnCategoryChipPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _isChipDragging || _editingCategoryId is not null)
+            return;
+        if (sender is not RadioButton chip)
+            return;
+        var tab = _categoryTabs.FirstOrDefault(t => ReferenceEquals(t.Chip, chip));
+        if (tab?.CategoryId is null)
+            return;
+
+        _chipDragCandidate = chip;
+        _chipDragStartPoint = e.GetPosition(CategoryTabPanel);
+    }
+
+    private void OnCategoryChipPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _chipDragCandidate = null;
+            return;
+        }
+
+        var position = e.GetPosition(CategoryTabPanel);
+        if (!_isChipDragging)
+        {
+            if (_chipDragCandidate is null)
+                return;
+            if (Math.Abs(position.X - _chipDragStartPoint.X) < 6 &&
+                Math.Abs(position.Y - _chipDragStartPoint.Y) < 6)
+                return;
+
+            var tab = _categoryTabs.FirstOrDefault(t => ReferenceEquals(t.Chip, _chipDragCandidate));
+            if (tab?.CategoryId is null)
+            {
+                _chipDragCandidate = null;
+                return;
+            }
+            BeginChipDrag(tab, position);
+        }
+
+        if (_isChipDragging)
+        {
+            UpdateChipDrag(position);
+            e.Handled = true;
+        }
+    }
+
+    private void OnCategoryChipPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        _chipDragCandidate = null;
+        if (!_isChipDragging)
+            return;
+
+        e.Handled = true;
+        UpdateChipDrag(e.GetPosition(CategoryTabPanel));
+        EndChipDrag(commit: true);
+    }
+
+    private void OnCategoryChipLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_isChipDragging && !_endingChipDrag)
+            EndChipDrag(commit: false);
+        _chipDragCandidate = null;
+    }
+
+    private void BeginChipDrag(CategoryTabRef tab, Point pointer)
+    {
+        var customTabs = _categoryTabs.Where(t => t.CategoryId is not null).ToList();
+        var index = customTabs.IndexOf(tab);
+        if (index < 0)
+            return;
+
+        _chipDragTabs = customTabs;
+        _chipDragTab = tab;
+        _chipDragChip = tab.Chip;
+        _chipDragIndex = index;
+        _chipPreviewIndex = index;
+        _chipSlotCenters.Clear();
+        _chipSlotWidths.Clear();
+        // Measure pure layout slots: drop any leftover pop/press/settle transform first.
+        foreach (var t in customTabs)
+            t.Chip.RenderTransform = Transform.Identity;
+        foreach (var t in customTabs)
+        {
+            var origin = t.Chip.TranslatePoint(new Point(0, 0), CategoryTabPanel);
+            _chipSlotWidths.Add(t.Chip.ActualWidth);
+            _chipSlotCenters.Add(origin.X + t.Chip.ActualWidth / 2.0);
+        }
+
+        _chipDragRestCenterX = _chipSlotCenters[index];
+        _chipDragGrabOffsetX = pointer.X - _chipDragRestCenterX;
+        _isChipDragging = true;
+
+        var chip = tab.Chip;
+        chip.Tag = DragChipTag;
+        chip.RenderTransformOrigin = new Point(0.5, 0.5);
+        var scale = new ScaleTransform(1, 1);
+        var translate = new TranslateTransform(0, 0);
+        var group = new TransformGroup();
+        group.Children.Add(scale);
+        group.Children.Add(translate);
+        _chipDragScale = scale;
+        _chipDragTranslate = translate;
+        chip.RenderTransform = group;
+        Panel.SetZIndex(chip, 100);
+        chip.CaptureMouse();
+
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            scale.ScaleX = 0.98;
+            scale.ScaleY = 0.98;
+            var duration = TimeSpan.FromMilliseconds(170);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.06, duration)
+            {
+                EasingFunction = new BackEase { Amplitude = 0.22, EasingMode = EasingMode.EaseOut }
+            });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.06, duration)
+            {
+                EasingFunction = new BackEase { Amplitude = 0.22, EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            scale.ScaleX = 1.06;
+            scale.ScaleY = 1.06;
+        }
+
+        UpdateChipDrag(pointer);
+    }
+
+    private void UpdateChipDrag(Point pointer)
+    {
+        if (!_isChipDragging || _chipDragTranslate is null || _chipDragChip is null)
+            return;
+
+        _chipDragTranslate.X = pointer.X - _chipDragGrabOffsetX - _chipDragRestCenterX;
+
+        var finalIndex = ComputeChipFinalIndex(pointer);
+        if (finalIndex != _chipPreviewIndex)
+        {
+            _chipPreviewIndex = finalIndex;
+            RetargetChipPreview(finalIndex);
+        }
+    }
+
+    private int ComputeChipFinalIndex(Point pointer)
+    {
+        var count = _chipDragTabs.Count;
+        if (count <= 1)
+            return 0;
+
+        var insertion = 0;
+        while (insertion < count && pointer.X > _chipSlotCenters[insertion])
+            insertion++;
+
+        var finalIndex = insertion > _chipDragIndex ? insertion - 1 : insertion;
+        return Math.Clamp(finalIndex, 0, count - 1);
+    }
+
+    /// <summary>
+    /// Live preview: chips between the source and target slot shift over with a springy
+    /// BackEase overshoot, while the dragged chip itself tracks the pointer 1:1.
+    /// </summary>
+    private void RetargetChipPreview(int finalIndex)
+    {
+        var count = _chipDragTabs.Count;
+        if (count <= 1 || _chipSlotCenters.Count != count)
+            return;
+
+        var order = new List<int>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (i != _chipDragIndex)
+                order.Add(i);
+        }
+        order.Insert(Math.Clamp(finalIndex, 0, order.Count), _chipDragIndex);
+
+        var cursor = _chipSlotCenters[0] - _chipSlotWidths[0] / 2.0;
+        var targets = new double[count];
+        foreach (var idx in order)
+        {
+            targets[idx] = cursor + _chipSlotWidths[idx] / 2.0;
+            cursor += _chipSlotWidths[idx] + CategoryChipGap;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            if (i == _chipDragIndex)
+                continue;
+
+            var chip = _chipDragTabs[i].Chip;
+            var dx = targets[i] - _chipSlotCenters[i];
+            var transform = EnsureChipTranslate(chip);
+            AnimateTransformTo(transform, dx, 0, 220, bounce: true, onCompleted: () =>
+            {
+                if (!_isChipDragging && ReferenceEquals(chip.RenderTransform, transform))
+                    chip.RenderTransform = Transform.Identity;
+            });
+        }
+    }
+
+    private static TranslateTransform EnsureChipTranslate(RadioButton chip)
+    {
+        if (chip.RenderTransform is TranslateTransform existing)
+            return existing;
+
+        var created = new TranslateTransform(0, 0);
+        chip.RenderTransform = created;
+        return created;
+    }
+
+    private void EndChipDrag(bool commit)
+    {
+        if (!_isChipDragging)
+            return;
+
+        _endingChipDrag = true;
+        var oldIndex = _chipDragIndex;
+        var finalIndex = _chipPreviewIndex;
+        var customTabs = _chipDragTabs.ToList();
+        var dragTab = _chipDragTab;
+        var dragChip = _chipDragChip;
+        var dragScale = _chipDragScale;
+        var dragTranslate = _chipDragTranslate;
+        var dragGroup = dragChip?.RenderTransform as TransformGroup;
+
+        // Capture where each chip is visually right now (rest slot + current offset) BEFORE
+        // dropping transforms. Measuring new layout slots while the preview/drag transforms are
+        // still applied would yield "old slot -> new slot" instead of "release point -> new slot".
+        var oldVisualCenters = new Dictionary<RadioButton, double>(customTabs.Count);
+        if (_chipSlotCenters.Count == customTabs.Count)
+        {
+            for (var i = 0; i < customTabs.Count; i++)
+            {
+                var chip = customTabs[i].Chip;
+                double offset;
+                if (ReferenceEquals(chip, dragChip))
+                    offset = dragTranslate?.X ?? 0;
+                else if (chip.RenderTransform is TranslateTransform previewTranslate)
+                    offset = previewTranslate.X;
+                else
+                    offset = 0;
+                oldVisualCenters[chip] = _chipSlotCenters[i] + offset;
+            }
+        }
+        var draggedScaleNow = dragScale?.ScaleX ?? 1.06;
+
+        if (dragChip is not null)
+        {
+            if (dragChip.IsMouseCaptured)
+                dragChip.ReleaseMouseCapture();
+            if (dragChip.Tag is string tag && tag == DragChipTag)
+                dragChip.Tag = null;
+        }
+        ResetChipDragState();
+        _lastChipDragEndedAt = Environment.TickCount64;
+
+        var moved = commit &&
+                    dragTab is not null &&
+                    oldIndex >= 0 &&
+                    finalIndex >= 0 &&
+                    finalIndex != oldIndex &&
+                    _startMenuManager.MoveCategory(oldIndex, finalIndex);
+
+        if (moved)
+        {
+            // Drop preview/drag transforms first so the measured centers below are pure layout
+            // slots, then reorder and compute the FLIP delta from the release-time visual centers.
+            foreach (var t in customTabs)
+                t.Chip.RenderTransform = Transform.Identity;
+
+            ReorderCategoryChips(customTabs);
+            CategoryTabPanel.UpdateLayout();
+
+            foreach (var t in customTabs)
+            {
+                var chip = t.Chip;
+                if (chip.ActualWidth <= 0 || !oldVisualCenters.TryGetValue(chip, out var oldCenter))
+                    continue;
+
+                var origin = chip.TranslatePoint(new Point(0, 0), CategoryTabPanel);
+                var newCenter = origin.X + chip.ActualWidth / 2.0;
+                var dx = oldCenter - newCenter;
+
+                if (ReferenceEquals(chip, dragChip))
+                {
+                    chip.RenderTransformOrigin = new Point(0.5, 0.5);
+                    var scale = new ScaleTransform(draggedScaleNow, draggedScaleNow);
+                    var translate = new TranslateTransform(dx, 0);
+                    var group = new TransformGroup();
+                    group.Children.Add(scale);
+                    group.Children.Add(translate);
+                    chip.RenderTransform = group;
+
+                    if (SystemParameters.ClientAreaAnimation)
+                    {
+                        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                            new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(240))
+                            {
+                                EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
+                            });
+                        scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                            new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(240))
+                            {
+                                EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
+                            });
+                    }
+                    AnimateTransformTo(translate, 0, 0, 240, bounce: true, onCompleted: () =>
+                    {
+                        Panel.SetZIndex(chip, 0);
+                        if (!_isChipDragging && ReferenceEquals(chip.RenderTransform, group))
+                            chip.RenderTransform = Transform.Identity;
+                    });
+                }
+                else
+                {
+                    var translate = new TranslateTransform(dx, 0);
+                    chip.RenderTransform = translate;
+                    AnimateTransformTo(translate, 0, 0, 190, bounce: false, onCompleted: () =>
+                    {
+                        if (!_isChipDragging && ReferenceEquals(chip.RenderTransform, translate))
+                            chip.RenderTransform = Transform.Identity;
+                    });
+                }
+            }
+            return;
+        }
+
+        // Not moved (or cancelled): spring every chip back to its resting slot.
+        foreach (var t in customTabs)
+        {
+            var chip = t.Chip;
+            if (ReferenceEquals(chip, dragChip))
+            {
+                if (dragScale is not null)
+                {
+                    var current = dragScale.ScaleX;
+                    dragScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    dragScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    if (SystemParameters.ClientAreaAnimation)
+                    {
+                        dragScale.ScaleX = current;
+                        dragScale.ScaleY = current;
+                        var easeX = new PowerEase { Power = 3.0, EasingMode = EasingMode.EaseOut };
+                        var easeY = new PowerEase { Power = 3.0, EasingMode = EasingMode.EaseOut };
+                        dragScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                            new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeX });
+                        dragScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                            new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeY });
+                    }
+                    else
+                    {
+                        dragScale.ScaleX = 1;
+                        dragScale.ScaleY = 1;
+                    }
+                }
+
+                if (dragTranslate is not null)
+                {
+                    AnimateTransformTo(dragTranslate, 0, 0, 190, bounce: false, onCompleted: () =>
+                    {
+                        Panel.SetZIndex(chip, 0);
+                        if (!_isChipDragging && ReferenceEquals(chip.RenderTransform, dragGroup))
+                            chip.RenderTransform = Transform.Identity;
+                    });
+                }
+                else
+                {
+                    Panel.SetZIndex(chip, 0);
+                }
+            }
+            else if (chip.RenderTransform is TranslateTransform translate)
+            {
+                AnimateTransformTo(translate, 0, 0, 180, bounce: false, onCompleted: () =>
+                {
+                    if (!_isChipDragging && ReferenceEquals(chip.RenderTransform, translate))
+                        chip.RenderTransform = Transform.Identity;
+                });
+            }
+        }
+    }
+
+    private void ReorderCategoryChips(List<CategoryTabRef> customTabs)
+    {
+        var appsTab = _categoryTabs.FirstOrDefault(t => t.CategoryId is null);
+        var byId = new Dictionary<string, CategoryTabRef>(StringComparer.Ordinal);
+        foreach (var t in customTabs)
+        {
+            if (t.CategoryId is not null)
+                byId[t.CategoryId] = t;
+        }
+
+        var ordered = new List<CategoryTabRef>(customTabs.Count);
+        foreach (var category in _startMenuManager.Categories)
+        {
+            if (byId.TryGetValue(category.Id, out var tab))
+                ordered.Add(tab);
+        }
+        foreach (var t in customTabs)
+        {
+            if (!ordered.Contains(t))
+                ordered.Add(t);
+        }
+
+        CategoryTabPanel.Children.Clear();
+        if (appsTab is not null)
+            CategoryTabPanel.Children.Add(appsTab.Chip);
+        foreach (var t in ordered)
+            CategoryTabPanel.Children.Add(t.Chip);
+
+        _categoryTabs.Clear();
+        if (appsTab is not null)
+            _categoryTabs.Add(appsTab);
+        _categoryTabs.AddRange(ordered);
+    }
+
+    private void ResetChipDragState()
+    {
+        _chipDragCandidate = null;
+        _chipDragChip = null;
+        _chipDragTab = null;
+        _chipDragTabs = [];
+        _chipSlotCenters.Clear();
+        _chipSlotWidths.Clear();
+        _chipDragIndex = -1;
+        _chipPreviewIndex = -1;
+        _chipDragScale = null;
+        _chipDragTranslate = null;
+        _isChipDragging = false;
+        _endingChipDrag = false;
+    }
+
+    /// <summary>
+    /// Click "duang": only the capsule background (and a soft accent halo) squash-and-springs
+    /// with an overshoot; the label glyphs stay 1:1 so text never looks squashed or blurry.
+    /// </summary>
+    private static void AnimateChipPop(RadioButton chip)
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+            return;
+
+        chip.ApplyTemplate();
+        var bd = chip.Template.FindName("Bd", chip) as FrameworkElement;
+        var halo = chip.Template.FindName("Halo", chip) as FrameworkElement;
+
+        if (bd is not null)
+            AnimateChipPill(bd);
+        if (halo is not null)
+            AnimateChipHalo(halo);
+    }
+
+    private static void AnimateChipPill(FrameworkElement bd)
+    {
+        bd.RenderTransformOrigin = new Point(0.5, 0.5);
+        var scale = new ScaleTransform(0.86, 0.9);
+        bd.RenderTransform = scale;
+
+        var duration = TimeSpan.FromMilliseconds(380);
+        var animX = new DoubleAnimationUsingKeyFrames { Duration = duration };
+        animX.KeyFrames.Add(new EasingDoubleKeyFrame(1.14, KeyTime.FromPercent(0.28))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+        animX.KeyFrames.Add(new EasingDoubleKeyFrame(0.955, KeyTime.FromPercent(0.60))
+        {
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        });
+        animX.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+        animX.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(bd.RenderTransform, scale))
+                return;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            bd.RenderTransform = Transform.Identity;
+        };
+
+        var animY = new DoubleAnimationUsingKeyFrames { Duration = duration };
+        animY.KeyFrames.Add(new EasingDoubleKeyFrame(1.08, KeyTime.FromPercent(0.28))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+        animY.KeyFrames.Add(new EasingDoubleKeyFrame(0.98, KeyTime.FromPercent(0.60))
+        {
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        });
+        animY.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
+    }
+
+    private static void AnimateChipHalo(FrameworkElement halo)
+    {
+        halo.RenderTransformOrigin = new Point(0.5, 0.5);
+        var scale = new ScaleTransform(0.88, 0.88);
+        halo.RenderTransform = scale;
+
+        var duration = TimeSpan.FromMilliseconds(380);
+        var fade = new DoubleAnimationUsingKeyFrames { Duration = duration };
+        fade.KeyFrames.Add(new EasingDoubleKeyFrame(0.9, KeyTime.FromPercent(0.20))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        });
+        fade.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromPercent(0.75))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        });
+        fade.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.0, KeyTime.FromPercent(1.0)));
+
+        DoubleAnimationUsingKeyFrames MakeScaleAnim()
+        {
+            var anim = new DoubleAnimationUsingKeyFrames { Duration = duration };
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.18, KeyTime.FromPercent(0.36))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.06, KeyTime.FromPercent(0.68))
+            {
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            });
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            return anim;
+        }
+
+        var animX = MakeScaleAnim();
+        animX.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(halo.RenderTransform, scale))
+                return;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            halo.BeginAnimation(UIElement.OpacityProperty, null);
+            halo.RenderTransform = Transform.Identity;
+            halo.Opacity = 0;
+        };
+
+        halo.BeginAnimation(UIElement.OpacityProperty, fade);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, MakeScaleAnim());
+    }
+
+    /// <summary>
+    /// Light "duang" entrance for the first visible tiles after switching categories: each tile
+    /// pops in with a small BackEase overshoot, staggered row-major. Only RenderTransform and
+    /// Opacity are animated (no layout, no permanent objects); tiles that get replaced by a drag
+    /// or reorder animation are left alone.
+    /// </summary>
+    private void AnimateCategorySwitchEntrance()
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+            return;
+
+        var animated = 0;
+        foreach (var entry in _rootEntries)
+        {
+            if (animated >= CategoryEntranceTileCount)
+                break;
+            var tile = entry.Tile;
+            if (tile.Visibility != Visibility.Visible)
+                continue;
+
+            var delayMs = animated * 14;
+            var delay = TimeSpan.FromMilliseconds(delayMs);
+            var duration = TimeSpan.FromMilliseconds(230);
+
+            tile.RenderTransformOrigin = new Point(0.5, 0.5);
+            var scale = new ScaleTransform(0.92, 0.92);
+            var translate = new TranslateTransform(0, 6);
+            var group = new TransformGroup();
+            group.Children.Add(scale);
+            group.Children.Add(translate);
+            tile.RenderTransform = group;
+            tile.Opacity = 0;
+
+            var scaleX = new DoubleAnimation(0.92, 1.0, duration)
+            {
+                BeginTime = delay,
+                EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
+            };
+            scaleX.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(tile.RenderTransform, group))
+                    return;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                translate.BeginAnimation(TranslateTransform.YProperty, null);
+                tile.BeginAnimation(UIElement.OpacityProperty, null);
+                tile.RenderTransform = Transform.Identity;
+                tile.Opacity = 1;
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleX);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, duration)
+            {
+                BeginTime = delay,
+                EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
+            });
+            translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(200))
+            {
+                BeginTime = delay,
+                EasingFunction = new PowerEase { Power = 3.0, EasingMode = EasingMode.EaseOut }
+            });
+            tile.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160))
+            {
+                BeginTime = delay,
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            animated++;
+        }
     }
 
     // ===================================================================== Remove mode
@@ -893,7 +2199,7 @@ public partial class StartPanelWindow : Window
         var changed = _removeMode != active;
         _removeMode = active;
         RemoveModeButton.IsChecked = active;
-        RemoveModeButton.ToolTip = active ? "退出移除模式" : "移除应用";
+        RemoveModeButton.ToolTip = active ? "完成管理" : "管理应用";
 
         if (!changed)
             return;
@@ -928,7 +2234,7 @@ public partial class StartPanelWindow : Window
         if (RemoveModeButton is not null)
         {
             RemoveModeButton.IsChecked = false;
-            RemoveModeButton.ToolTip = "移除应用";
+            RemoveModeButton.ToolTip = "管理应用";
         }
     }
 
@@ -987,7 +2293,7 @@ public partial class StartPanelWindow : Window
             var oldCenters = CaptureTileCenters();
             oldCenters.Remove(entry.Item.Id);
             _startMenuManager.RemoveItem(entry.Item.Id);
-            ReloadStartItems();
+            ReloadStartItems(rebuildTabs: false);
             AnimateRemovedReflow(oldCenters);
         }
         finally
@@ -1199,6 +2505,13 @@ public partial class StartPanelWindow : Window
             return;
 
         e.Handled = true;
+        if (_dragDropTab is null)
+        {
+            // Fast releases can skip the hover update; re-test the release point once.
+            var releaseTab = FindDropTabAt(e.GetPosition(PinnedPanel));
+            if (releaseTab is not null)
+                SetDragTabHighlight(releaseTab);
+        }
         EndDrag(commit: true);
     }
 
@@ -1256,6 +2569,7 @@ public partial class StartPanelWindow : Window
         _previewShown = false;
         _dragPointer = pointer;
         _isDragging = true;
+        entry.Tile.BeginAnimation(UIElement.OpacityProperty, null);
         entry.Tile.Opacity = 0.25;
 
         _dragAdornerLayer = AdornerLayer.GetAdornerLayer(PinnedPanel);
@@ -1400,6 +2714,18 @@ public partial class StartPanelWindow : Window
         _dragPointer = pointer;
         _ghostAdorner?.SetOffset(new Point(pointer.X - _dragTileWidth / 2.0, pointer.Y - _dragTileHeight / 2.0));
 
+        // Hovering a category tab turns the release into "file under this category": park the
+        // tile preview at its source slot and tint the tab instead of running the reorder preview.
+        var dropTab = FindDropTabAt(pointer);
+        if (!ReferenceEquals(dropTab, _dragDropTab))
+        {
+            SetDragTabHighlight(dropTab);
+            if (dropTab is not null && _previewFinalIndex != _dragIndex)
+                RetargetPreview(_dragIndex);
+        }
+        if (dropTab is not null)
+            return;
+
         var finalIndex = ComputeFinalIndex(pointer);
         if (finalIndex != _previewFinalIndex)
             RetargetPreview(finalIndex);
@@ -1457,6 +2783,7 @@ public partial class StartPanelWindow : Window
         _previewFinalIndex = finalIndex;
         var oldIndex = _dragIndex;
         var moving = finalIndex >= 0 && finalIndex != oldIndex;
+        _dragEntry.Tile.BeginAnimation(UIElement.OpacityProperty, null);
         _dragEntry.Tile.Opacity = moving ? 0.0 : 0.25;
 
         for (var i = 0; i < _rootEntries.Count; i++)
@@ -1596,14 +2923,26 @@ public partial class StartPanelWindow : Window
         var finalIndex = _previewFinalIndex;
         var draggedId = _dragEntry?.Item.Id;
         var releaseCenter = _dragPointer;
+        var dropTab = _dragDropTab;
         var oldCenters = CaptureTileCenters();
         CleanupDrag();
 
         _lastDragEndedAt = Environment.TickCount64;
-        if (commit && draggedId is not null && finalIndex >= 0 && finalIndex != oldIndex &&
-            _startMenuManager.MoveItem(oldIndex, finalIndex))
+
+        if (commit && dropTab is not null && draggedId is not null)
         {
-            ReloadStartItems();
+            // Released over a tab: file the app under that category (null = the "Apps" tab).
+            if (_startMenuManager.MoveItemToCategory(draggedId, dropTab.CategoryId))
+                ReloadStartItems(rebuildTabs: false);
+            else
+                AnimatePreviewsToRest();
+            return;
+        }
+
+        if (commit && draggedId is not null && finalIndex >= 0 && finalIndex != oldIndex &&
+            _startMenuManager.MoveItemWithinCategory(oldIndex, finalIndex, _selectedCategoryId))
+        {
+            ReloadStartItems(rebuildTabs: false);
             AnimateReorder(oldCenters, draggedId, releaseCenter);
         }
         else
@@ -1676,6 +3015,7 @@ public partial class StartPanelWindow : Window
         {
             if (_dragEntry is not null)
             {
+                _dragEntry.Tile.BeginAnimation(UIElement.OpacityProperty, null);
                 _dragEntry.Tile.Opacity = 1.0;
                 if (_dragEntry.Tile.IsMouseCaptured)
                     _dragEntry.Tile.ReleaseMouseCapture();
@@ -1685,6 +3025,9 @@ public partial class StartPanelWindow : Window
                 _dragAdornerLayer.Remove(_ghostAdorner);
             if (_dropAdorner is not null && _dragAdornerLayer is not null)
                 _dragAdornerLayer.Remove(_dropAdorner);
+
+            if (_dragDropTab is not null)
+                _dragDropTab.Chip.Tag = null; // clear any drag-time drop highlight
         }
         catch
         {
@@ -1699,6 +3042,7 @@ public partial class StartPanelWindow : Window
         _dragIndex = -1;
         _previewFinalIndex = -1;
         _previewShown = false;
+        _dragDropTab = null;
         _dragSlotCount = 0;
         _isDragging = false;
         _endingDrag = false;
@@ -1710,6 +3054,11 @@ public partial class StartPanelWindow : Window
     {
         if (_isDragging)
             CancelDrag();
+        if (_isChipDragging)
+            EndChipDrag(commit: false);
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+        BeginHideCategoryToast(clearPending: true);
         if (_removeMode)
             SetRemoveMode(false);
 
@@ -2108,6 +3457,20 @@ public partial class StartPanelWindow : Window
         if (e.Key != Key.Escape)
             return;
 
+        if (_editingCategoryId is not null)
+        {
+            FinishCategoryEdit(commit: false);
+            e.Handled = true;
+            return;
+        }
+
+        if (_isChipDragging)
+        {
+            EndChipDrag(commit: false);
+            e.Handled = true;
+            return;
+        }
+
         if (_isDragging)
         {
             CancelDrag();
@@ -2290,6 +3653,12 @@ public partial class StartPanelWindow : Window
     {
         HidePanel();
         SystemShellActionService.OpenRunDialog();
+    }
+
+    private void OnSystemSettingsClick(object sender, RoutedEventArgs e)
+    {
+        HidePanel();
+        SystemShellActionService.OpenSystemSettings();
     }
 
     private void OnLockClick(object sender, RoutedEventArgs e)

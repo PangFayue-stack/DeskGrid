@@ -46,9 +46,10 @@
 | `5ab7292` | fix: avoid DWM topmost disruption by using click-through opacity for dock intellihide |
 | `b92c124` | feat(box): add virtualized list view mode with drag-reorder support（盒子虚拟化列表视图） |
 | `7b1471b` | Merge remote-tracking branch 'upstream/main' into start-panel |
+| （待提交） | feat: 开始面板系统设置按钮 + 自定义分类标签（分类增/改/删、行内新建/重命名、胶囊拖动排序、拖应用到胶囊归类、「应用」页只显示未分类；胶囊筛选条可横向滚动 + 固定＋新建按钮；点击胶囊回弹 + 网格入场动画；添加应用/管理移到底栏左侧；+11 个测试；规划见 `docs/plan-start-panel-category-redesign.md`） |
 
-**测试**：**143 个全过**（2026-12-19 实测 0 失败；`StartMenuManagerTests` 8 个、`InstalledAppFilterTests` 5 个为新增）。
-**最新可执行文件**：`publish/win-x64-standalone-2/DeskGrid.exe`（已发布）。
+**测试**：**156 个全过**（2026-12-20 实测 0 失败；`StartMenuManagerTests` 21 个、`InstalledAppFilterTests` 5 个为新增）。
+**最新可执行文件**：`publish/win-x64-standalone-16/DeskGrid.exe`（已发布）。
 
 ---
 
@@ -59,11 +60,11 @@
 - 打开：Dock 左侧最前面的 Windows 标志按钮（`StartMenuButton`，在 `QuickToolsPanel` 中、`ToggleNativeIconsButton`/`ToggleBoxesButton` 之前）。点击 → `DockWindow.OnStartMenuClick` → App `ToggleStartPanel`；用 `ControlCenterToggleGuard` 防抖，点击遮罩失焦自动关闭，Esc 关闭。
 - 布局（`Width=600 Height=500`，无边框，DWM Acrylic `DwmBackdropService.ApplyAcrylicPopupChrome`）：
   - 顶部搜索框（根视图过滤开始菜单应用；选择页过滤已安装应用）；
-  - 根视图：标题「应用」+ 数量 + 右上「＋ 添加」按钮；`ScrollViewer > WrapPanel PinnedPanel` 应用网格；空状态提示；
+  - 根视图：分类胶囊筛选条（横向可滚动 `ScrollViewer` 内首「应用」胶囊 + 自定义分类胶囊，右侧固定「＋」新建分类按钮；选中=强调色浅底+描边，拖拽悬停=实底白字）；`ScrollViewer > WrapPanel PinnedPanel` 只显示当前选中分类的应用（「应用」胶囊只显示未分类项）；空状态提示；
   - 选择页（`PickerView`）：返回按钮 +「添加应用」+ 数量；`WrapPanel PickerPanel` 已安装应用网格，点一下切换添加/已添加（右上蓝底 ✓ 角标）；底部「浏览文件...」调 `OpenFileDialog` 选 `.exe/.lnk/.url/.bat/.cmd`；
-  - 底栏：左「运行」→ `SystemShellActionService.OpenRunDialog()`（模拟 Win+R 打开原生运行对话框）；右 锁定/睡眠/重启/关机（复用 `SystemPowerService`，重启/关机 `MessageBox` 确认，逻辑同 Dock 时钟电源菜单）。
+  - 底栏：左「运行」│「添加应用」+ 铅笔「管理」开关（管理模式下点红色角标移除应用）→ `SystemShellActionService.OpenRunDialog()`（模拟 Win+R 打开原生运行对话框）；右 系统设置（glyph `&#xE713;`，`SystemShellActionService.OpenSystemSettings()` → `ms-settings:` 打开 Windows 设置）/ 锁定/睡眠/重启/关机（复用 `SystemPowerService`，重启/关机 `MessageBox` 确认，逻辑同 Dock 时钟电源菜单）。
 - 位置：Dock 所在显示器 `WorkingAreaPx` **水平居中**、底部留 72 DIP 在 Dock 上方（Dock 在顶部时靠上）；DPI 用 `CompositionTarget.TransformFromDevice` 换算。**注意：用户要求过"开始按钮放最左"，不是面板靠左，面板是居中的。**
-- 主题：`ThemeBrushSet`（Dark/Light）写入窗口资源 `SpSurfaceBrush / SpBorderBrush / SpCard* / SpInputBrush / SpTextPrimaryBrush / SpTextSecondaryBrush / SpAccentBrush / SpDangerBrush / SpGhostBrush / SpGhostGlowBrush / SpGhostBorderBrush / SpIndicatorBrush / SpIndicatorGlowBrush`；XAML 用 `DynamicResource`。
+- 主题：`ThemeBrushSet`（Dark/Light）写入窗口资源 `SpSurfaceBrush / SpBorderBrush / SpCard* / SpInputBrush / SpTextPrimaryBrush / SpTextSecondaryBrush / SpAccentBrush / SpDangerBrush / SpGhostBrush / SpGhostGlowBrush / SpGhostBorderBrush / SpIndicatorBrush / SpIndicatorGlowBrush / SpChipActiveBrush / SpChipActiveBorderBrush / SpChipDropBrush`；XAML 用 `DynamicResource`。
 - 与 Dock 协同：`DockWindow.HasActiveOverlay` 加入 `_isStartPanelOpenOnDock`，避免智能避让在面板打开时把 Dock 藏掉；`StartPanelWindow` 构造时注册 `WindowTracker` 排除自己的 HWND，否则会出现在 Dock 运行应用里。
 - 失焦关闭的例外：`_contextMenuOpen`（右键菜单）、`_isModalOpen`（OpenFileDialog）、`_isDragging` 期间不关闭。
 - 生命周期：单次使用——隐藏后 `ScheduleSurfaceRelease` 在 Dispatcher Background 调 `ClosePermanently()` → `Close()`；`App` 在 `Closed` 时置空并 `ScheduleOverlayCleanup()`。Window 不保留/复用（若后续要复用需重新设计 deactivation/清理）。
@@ -76,15 +77,20 @@
       ...
       public StartMenuConfig StartMenu { get; set; } = new();
   }
-  public sealed class StartMenuConfig { public List<StartMenuItem> Items { get; set; } = []; }
+  public sealed class StartMenuConfig {
+      public List<StartMenuItem> Items { get; set; } = [];
+      public List<StartMenuCategory> Categories { get; set; } = [];   // 自定义分类（上限 8，名字 ≤12 字）
+  }
+  public sealed class StartMenuCategory { public string Id; public string Name; }
   public sealed class StartMenuItem {
       public string Id; public string DisplayName; public string TargetPath;
-      public string? Arguments; public string? AppKey; public BoxItemKind Kind = Application;
+      public string? Arguments; public string? AppKey; public string? CategoryId;  // null = 「应用」页（未分类）
+      public BoxItemKind Kind = Application;
   }
   ```
 - 持久化：`%APPDATA%\DeskGrid\config.json` 的 `startMenu.items`（ConfigService 的 JSON 选项为 camelCase；保存会轮转 `config.bak1..3.json`）。
-- `ConfigService.Sanitize` 对 `StartMenu` 做 null 修复、丢弃空 TargetPath、补齐 Id/DisplayName/AppKey、`BoxManager.CleanTargetPath`。
-- `StartMenuManager`（Core/Services）：`Items`、`Contains`、`AddItem(targetPath, displayName?, arguments?, kind?)`（按 `BoxManager.NormalizeTargetPathForComparison` 去重）、`RemoveItem(id)`、`MoveItem(oldIndex, newIndex)`（移除后插入到 newIndex 的最终位置，越界 clamp），每次修改 `ConfigService.Save` 并触发 `Changed`。
+- `ConfigService.Sanitize` 对 `StartMenu` 做 null 修复、丢弃空 TargetPath、补齐 Id/DisplayName/AppKey、`BoxManager.CleanTargetPath`；分类容错：丢弃空名分类、钳制到 8 个、名字 trim 到 12 字、空 Id 补 GUID、重复 Id 去重、`CategoryId` 指向不存在分类的条目重置为 null。
+- `StartMenuManager`（Core/Services）：`Items`、`Categories`、`Contains`、`AddItem(targetPath, displayName?, arguments?, kind?)`（按 `BoxManager.NormalizeTargetPathForComparison` 去重）、`RemoveItem(id)`、`MoveItem(oldIndex, newIndex)`（保留兼容旧测试）、分类 API：`AddCategory(name)`（名字空或数量 ≥8 返回 null；名字 trim 并截断到 12 字）、`RenameCategory(id, name)`、`RemoveCategory(id)` / `RemoveCategoryWithSnapshot(id)`（返回 `CategoryRemovalSnapshot`：分类 Id/Name/原索引/受影响条目 Id）与 `RestoreCategory(snapshot)`（按原位置恢复分类、把仍未分类的受影响条目归回，超上限/重复返回 false）、`MoveCategory(oldIndex, newIndex)`（分类排序，越界 clamp）、`MoveItemToCategory(itemId, categoryId?)`、`MoveItemWithinCategory(oldLocalIndex, newLocalIndex, categoryId?)`（分类内局部索引，null = 「应用」页；越界 clamp），每次修改 `ConfigService.Save` 并触发 `Changed`。
 - **不自动从 `Dock.PinnedItems` 迁移**；旧配置加载后开始菜单为空，用户自行添加（符合用户"不要直接拿 Dock 固定项"的要求）。
 
 ### 3.3 已安装应用目录（`InstalledAppCatalog`）
@@ -111,7 +117,7 @@
   - 非被拖格子：若 `finalIndex < old` 则 `[finalIndex, old)` 的格子索引 +1；若 `finalIndex > old` 则 `(old, finalIndex]` 的格子索引 -1；用 `TranslateTransform` 平移到目标槽位，`BackEase(Amplitude=0.22, EaseOut)` 260ms 产生 "duang" 过冲；
   - 空出的目标槽位中央显示 `DropIndicatorAdorner` 竖胶囊（7px 光晕 + 2.5px 亮线，圆角胶囊，`ShowAt(rect, pulse)` BackEase ScaleY/ScaleX 弹性展开/脉冲）；原地不移动时隐藏胶囊，其他格子 PowerEase 回原位。
 - `AnimateTransformTo(...)`：**先读取 `transform.X/Y` 当前动画值，取消旧动画并写回 base，再启动新动画**（可中途改向不跳变）；`SystemParameters.ClientAreaAnimation == false` 时直接定位。
-- `EndDrag(commit=true)`：先 `CaptureTileCenters()`（含当前位移）→ `CleanupDrag()` → 若 `finalIndex != oldIndex` 且 `StartMenuManager.MoveItem(old, finalIndex)` 成功：`ReloadStartItems()`，`AnimateReorder`：
+- `EndDrag(commit=true)`：先 `CaptureTileCenters()`（含当前位移）→ `CleanupDrag()` → 先判指针是否落在分类胶囊上（`FindDropTabAt`，`OnRootTileMouseUp` 也会重测）：是则 `StartMenuManager.MoveItemToCategory(draggedId, 胶囊.CategoryId)`（拖到「应用」胶囊 = 移出分类），`UpdateDrag` 期间指针在胶囊上时跳过槽位预览并高亮该胶囊（`SetDragTabHighlight` → `Chip.Tag = "Drop"` 触发模板里实底白字）；否则若 `finalIndex != oldIndex` 且 `StartMenuManager.MoveItemWithinCategory(oldLocalIndex, finalIndex, _selectedCategoryId)` 成功（`BeginDrag` 记录的 `_dragIndex` 是当前分类内的局部索引）：`ReloadStartItems(rebuildTabs: false)`（只重绘网格、不重建胶囊），`AnimateReorder`：
   - 被拖的新格子从松手位置 `releaseCenter` 以 `BackEase(EaseOut)` 240ms 弹入最终槽位（过冲落定）；
   - 其它格子若仍在过冲途中，从捕获位置以 `PowerEase(Power=3.2,EaseOut)` 180ms 回正；
   - 完成后如果仍未被新拖动占用，`RenderTransform = Transform.Identity`。
@@ -133,10 +139,11 @@
 
 - **设置页**：`SettingsWindow` 导航新增「开始菜单」（`NavStartMenuRadio`/`StartMenuSection`）：开关 `StartMenuConfig.UseCustomStartPanel`（默认 true；关闭后 Dock 开始按钮改调 `SystemShellActionService.OpenStartMenu` 打开原生开始菜单）+「应用图标 → 图标大小」滑条（20–44，默认 30，`StartMenuIconSizeSlider`）。
 - **图标大小**：`StartMenuConfig.IconSize` + `ClampIconSize`（Min 20 / Max 44 / Default 30），`Sanitize` 钳制；`StartPanelWindow` 启动时经 `ClampIconSize` 读取（xaml.cs 约 L317），根/选择页格子、拖拽幽灵、落点胶囊均按配置值计算几何。
-- **移除模式**（`f600f9a`/`6ec2607`）：根视图顶部 `RemoveModeButton`，开启后点格子/角标直接移除（`_removeInProgress` 防并发；拖拽、选择页、关闭期间互斥）；删除条目后重建的角标保持可命中。
+- **管理模式**（原移除模式，`f600f9a`/`6ec2607`）：根视图底栏左侧 `RemoveModeButton`（铅笔 `E70F`，Tooltip「管理应用 / 完成管理」，激活态强调色浅底+描边），开启后点格子/角标直接移除（`_removeInProgress` 防并发；拖拽、选择页、关闭期间互斥）；删除条目后重建的角标保持可命中。
 - **内置应用过滤**（`f600f9a`）：`InstalledAppFilter`（Win32/Services）在选择页隐藏 UWP 内置应用、帮助/卸载/安装器与管理工具条目；`InstalledAppCatalog` 默认枚举即应用过滤。
 - **选择页内存上限**（`4dbe45c`）：按 PR review 对 `PickerView` 做内存 bound。
 - **盒子虚拟化列表视图**（`b92c124`）：`DesktopBoxWindow` 新增虚拟化列表视图模式并支持拖拽重排。
+- **系统设置按钮 + 自定义分类标签（2026-12-19~20，待提交，规划见 `docs/plan-start-panel-category-redesign.md`）**：底栏右侧新增「系统设置」按钮（锁定按钮前，glyph `&#xE713;`，先 `HidePanel()` 再 `SystemShellActionService.OpenSystemSettings()` → `ms-settings:`）。原「应用」标题改为**胶囊筛选条**：首「应用」胶囊（只显示未分类应用）+ 自定义分类胶囊（上限 8、名字 ≤12 字；`RadioButton` + `SpCategoryChipStyle`，选中=强调色 20% 底 + 45% 描边，不换字重；深/浅主题均由 token 驱动）+ 达到 8 个上限时不弹框，改为复用同一胶囊 Toast 提示「最多只能创建 8 个分类」（无撤销按钮，约 3 秒自动消失）；**新建/重命名改为行内编辑、无弹窗**：点「＋」直接创建默认名（「新分类」/「新分类 N」）胶囊并选中，内容换成 `SpChipEditTextBoxStyle` 无边框 TextBox（预填并全选、聚焦），Enter/失焦提交、Esc 还原，空白保留原名；右键「重命名」同样行内编辑（先选中该分类）；原地换回 TextBlock，不重建胶囊。胶囊区水平 `ScrollViewer`（隐藏滚动条、滚轮横向滚动、选中/新建胶囊 `BringIntoView`）；右键分类胶囊 → 重命名/删除（点「删除分类」**立即删除，无确认框**；底栏上方浮出胶囊 Toast「已删除「xxx」 · 撤销」，5 秒自动消失，一次性 `DispatcherTimer` + 淡入/缩放/上浮动画，不常驻；点撤销按 `CategoryRemovalSnapshot` 恢复分类原位置与仍为未分类的受影响条目并保存、重新选中该分类；撤销失败/超上限显示提示 Toast；「应用」胶囊只显示未分类项）；**胶囊拖动排序**：自定义分类胶囊可拖（应用固定首位），拖动跟手 1:1 + 拾起缩放 1.06（`Tag="Drag"` 强调描边、ZIndex 100），其余胶囊 `BackEase` 实时让位，松手 `MoveCategory` + `ReorderCategoryChips` + FLIP 落定（被拖 BackEase 240ms，其余 PowerEase 190ms），未移动弹性归位，结束 250ms 内忽略 Click；拖动应用时悬停胶囊变实底白字（`Tag="Drop"`）、松手归类；搜索只在当前分类内过滤，切换分类时清空搜索框；**动画**：点击胶囊 `AnimateChipPop`（Scale 0.92→1 BackEase，240ms），切换/新建分类后 `AnimateCategorySwitchEntrance`（前 8 个可见应用格 Opacity+Scale+TranslateY 错峰入场，只动 RenderTransform/Opacity，尊重系统动画开关）；底栏左侧「运行 │ ＋（添加应用，仅图标） ✎管理」。`ReloadStartItems(rebuildTabs)` 在切换分类/排序/移除时只重绘网格不重建胶囊。`ReleaseVisualReferences` 同步清理胶囊/编辑/拖拽引用。
 
 ---
 
@@ -207,4 +214,4 @@
 - 主题/材质：Win10 走 `DwmBackdropService.ApplyWin10AcrylicFallback`，Win11 走 `DWMWA_SYSTEMBACKDROP_TYPE`；`ApplyAcrylicPopupChrome` 是 ControlCenter 与开始面板共用的 Chrome 设置。
 - 本地 UI 调试时直接运行 exe 会隐藏原生任务栏；通过托盘「安全退出」恢复；若进程异常退出，`taskbar_hidden.flag` 会在下次启动恢复。
 - `publish/` 不在 git 跟踪中；`bin/` `obj/` 也已忽略。
-- **测试命令**：直接 `dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（旧文档里的 `"$HOME/.dotnet/dotnet.exe"` 路径在本机不存在）；当前 **143** 个 `[TestFact]`（2026-12-19 实测全过）。
+- **测试命令**：直接 `dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（旧文档里的 `"$HOME/.dotnet/dotnet.exe"` 路径在本机不存在）；当前 **156** 个 `[TestFact]`（2026-12-20 实测全过，含 13 个分类新测试）。
