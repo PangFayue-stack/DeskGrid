@@ -22,6 +22,9 @@ public sealed class StartMenuManager
     /// <summary>Upper bound for a category display name (trimmed and clamped by the manager).</summary>
     public const int MaxCategoryNameLength = 12;
 
+    /// <summary>Upper bound for an application display name set through the panel's rename action.</summary>
+    public const int MaxItemNameLength = 32;
+
     public StartMenuManager(AppConfig config, ConfigService configService)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
@@ -101,6 +104,35 @@ public sealed class StartMenuManager
         if (removed)
             SaveAndNotify();
         return removed;
+    }
+
+    /// <summary>
+    /// Renames an item's display name (trimmed and clamped to <see cref="MaxItemNameLength"/>).
+    /// Returns false for blank names, unknown ids, or an unchanged name.
+    /// </summary>
+    public bool RenameItem(string itemId, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+
+        var cleaned = name.Trim();
+        if (cleaned.Length > MaxItemNameLength)
+            cleaned = cleaned[..MaxItemNameLength];
+
+        bool renamed = false;
+        lock (_sync)
+        {
+            var item = _config.StartMenu.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+            if (item is null || string.Equals(item.DisplayName, cleaned, StringComparison.Ordinal))
+                return false;
+
+            item.DisplayName = cleaned;
+            renamed = true;
+        }
+
+        if (renamed)
+            SaveAndNotify();
+        return renamed;
     }
 
     /// <summary>

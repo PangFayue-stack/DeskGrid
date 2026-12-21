@@ -37,6 +37,35 @@ public sealed class StartMenuManagerTests
     }
 
     [TestFact]
+    public void RenameItem_TrimsClampsPersistsAndRejectsInvalidInput()
+    {
+        var (configService, config, tempDir) = CreateTemp();
+        try
+        {
+            var manager = new StartMenuManager(config, configService);
+            AssertEx.True(manager.AddItem(@"C:\Apps\A.exe", "旧名字"));
+            var id = manager.Items[0].Id;
+
+            AssertEx.False(manager.RenameItem(id, ""), "blank name is rejected");
+            AssertEx.False(manager.RenameItem(id, "   "), "whitespace name is rejected");
+            AssertEx.False(manager.RenameItem("ghost", "新名字"), "unknown id is rejected");
+            AssertEx.False(manager.RenameItem(id, "旧名字"), "unchanged name is a no-op");
+            AssertEx.True(manager.RenameItem(id, "  新名字  "));
+            AssertEx.Equal("新名字", manager.Items[0].DisplayName);
+            AssertEx.True(manager.RenameItem(id, new string('长', StartMenuManager.MaxItemNameLength + 5)));
+            AssertEx.Equal(StartMenuManager.MaxItemNameLength, manager.Items[0].DisplayName.Length);
+
+            var reloaded = configService.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(manager.Items[0].DisplayName, reloaded.StartMenu.Items[0].DisplayName);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
     public void MoveItem_ReordersAndClampsAndPersists()
     {
         var (configService, config, tempDir) = CreateTemp();

@@ -114,6 +114,7 @@ public partial class StartPanelWindow : Window
         public required StartMenuItem Item { get; init; }
         public required Button Tile { get; init; }
         public required Image Icon { get; init; }
+        public required TextBlock Name { get; init; }
         public Button? RemoveBadge { get; init; }
         public bool IconLoaded { get; set; }
     }
@@ -289,6 +290,7 @@ public partial class StartPanelWindow : Window
     private readonly Action<DateTime>? _onDeactivatedUtc;
     private readonly Action? _onDismissed;
     private readonly Action? _requestMemoryTrim;
+    private readonly Func<string, string, string?, bool>? _pinToDock;
     private readonly List<TileEntry> _rootEntries = [];
     private readonly List<PickerEntry> _pickerEntries = [];
     private readonly List<InstalledAppEntry> _pickerFiltered = [];
@@ -371,6 +373,15 @@ public partial class StartPanelWindow : Window
     private TranslateTransform? _chipDragTranslate;
     private long _lastChipDragEndedAt;
 
+    // Inline tile-name editing (rename from the tile context menu)
+    private string? _editingTileItemId;
+    private TextBox? _tileRenameBox;
+    private Panel? _tileRenameParent;
+    private int _tileRenameIndex = -1;
+    private string? _editingTileOriginalName;
+    private bool _finishingTileRename;
+    private long _lastTileRenameEndedAt;
+
     // Category deletion toast (capsule above the footer with undo)
     private long _menuActionInvokedAt;
     private CategoryRemovalSnapshot? _pendingCategoryUndo;
@@ -394,7 +405,8 @@ public partial class StartPanelWindow : Window
         Action<nint> unregisterExcludedHwnd,
         Action<DateTime>? onDeactivatedUtc = null,
         Action? onDismissed = null,
-        Action? requestMemoryTrim = null)
+        Action? requestMemoryTrim = null,
+        Func<string, string, string?, bool>? pinToDock = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _startMenuManager = startMenuManager ?? throw new ArgumentNullException(nameof(startMenuManager));
@@ -404,6 +416,7 @@ public partial class StartPanelWindow : Window
         _onDeactivatedUtc = onDeactivatedUtc;
         _onDismissed = onDismissed;
         _requestMemoryTrim = requestMemoryTrim;
+        _pinToDock = pinToDock;
 
         InitializeComponent();
         ApplyThemeResources();
@@ -459,6 +472,8 @@ public partial class StartPanelWindow : Window
 
         if (_editingCategoryId is not null)
             FinishCategoryEdit(commit: true);
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
         if (_isChipDragging)
             EndChipDrag(commit: false);
         if (_isDragging)
@@ -500,6 +515,8 @@ public partial class StartPanelWindow : Window
 
         if (_editingCategoryId is not null)
             FinishCategoryEdit(commit: true);
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
         if (_isChipDragging)
             EndChipDrag(commit: false);
         CancelDrag();
@@ -530,6 +547,12 @@ public partial class StartPanelWindow : Window
         _categoryEditBox = null;
         _editingCategoryOriginalName = null;
         _finishingCategoryEdit = false;
+        _editingTileItemId = null;
+        _tileRenameBox = null;
+        _tileRenameParent = null;
+        _tileRenameIndex = -1;
+        _editingTileOriginalName = null;
+        _finishingTileRename = false;
         ResetChipDragState();
         _categoryToastAnimationVersion++;
         StopCategoryToastTimer();
@@ -675,6 +698,8 @@ public partial class StartPanelWindow : Window
             EndChipDrag(commit: false);
         if (rebuildTabs && _editingCategoryId is not null)
             FinishCategoryEdit(commit: true);
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
 
         CancelRootIconLoads();
         var cts = new CancellationTokenSource();
@@ -694,8 +719,8 @@ public partial class StartPanelWindow : Window
             if (!MatchesSelectedCategory(item))
                 continue;
 
-            var (tile, iconImage, fallbackText, _, removeBadge) = BuildAppTile(item.DisplayName, isPicker: false);
-            var entry = new TileEntry { Item = item, Tile = tile, Icon = iconImage, RemoveBadge = removeBadge };
+            var (tile, iconImage, fallbackText, nameText, removeBadge) = BuildAppTile(item.DisplayName, isPicker: false);
+            var entry = new TileEntry { Item = item, Tile = tile, Icon = iconImage, Name = nameText, RemoveBadge = removeBadge };
             tile.Tag = entry;
 
             tile.Click += OnRootTileClick;
@@ -725,22 +750,7 @@ public partial class StartPanelWindow : Window
                 }
             }
 
-            var menu = ThemePalette.CreateThemedContextMenu();
-            menu.Opened += (_, _) => _contextMenuOpen = true;
-            menu.Closed += (_, _) =>
-            {
-                _contextMenuOpen = false;
-                if (!_isClosingPermanently && IsVisible && !IsActive)
-                    PressDeactivation();
-            };
-            var removeItem = new MenuItem { Header = "从开始菜单移除" };
-            removeItem.Click += (_, _) =>
-            {
-                _startMenuManager.RemoveItem(item.Id);
-                ReloadStartItems(rebuildTabs: false);
-            };
-            menu.Items.Add(removeItem);
-            tile.ContextMenu = menu;
+            tile.ContextMenu = BuildRootTileContextMenu(entry);
 
             PinnedPanel.Children.Add(tile);
             _rootEntries.Add(entry);
@@ -914,19 +924,174 @@ public partial class StartPanelWindow : Window
 
         if (Environment.TickCount64 - _lastDragEndedAt < 250)
             return;
+        if (_editingTileItemId is not null)
+            return;
+        if (Environment.TickCount64 - _lastTileRenameEndedAt < 200)
+            return;
 
         if (sender is Button { Tag: TileEntry entry })
         {
             HidePanel();
-            try
+            LaunchTileEntry(entry, asAdmin: false);
+        }
+    }
+
+    private void LaunchTileEntry(TileEntry entry, bool asAdmin)
+    {
+        try
+        {
+            _shellService.OpenPath(entry.Item.TargetPath, entry.Item.Arguments, asAdmin);
+        }
+        catch (Exception ex)
+        {
+            if (asAdmin && ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 })
+                return; // User cancelled the UAC elevation prompt
+            MessageBox.Show($"无法启动 \"{entry.Item.DisplayName}\"：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private ContextMenu BuildRootTileContextMenu(TileEntry entry)
+    {
+        var item = entry.Item;
+        var menu = ThemePalette.CreateThemedContextMenu();
+        menu.Opened += (_, _) => _contextMenuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            _contextMenuOpen = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
-                _shellService.OpenPath(entry.Item.TargetPath, entry.Item.Arguments);
-            }
-            catch (Exception ex)
+                if (Environment.TickCount64 - _menuActionInvokedAt < 600)
+                    return;
+                if (!_isClosingPermanently && IsVisible && !IsActive &&
+                    _editingCategoryId is null && _editingTileItemId is null && !_isModalOpen)
+                {
+                    PressDeactivation();
+                }
+            });
+        };
+
+        var openItem = new MenuItem { Header = "打开" };
+        openItem.Click += (_, _) =>
+        {
+            DismissPanelAfterContextMenuAction();
+            LaunchTileEntry(entry, asAdmin: false);
+        };
+        menu.Items.Add(openItem);
+
+        if (CanRunAsAdmin(item.TargetPath))
+        {
+            var adminItem = new MenuItem { Header = "以管理员身份运行" };
+            adminItem.Click += (_, _) =>
             {
-                MessageBox.Show($"无法启动 \"{entry.Item.DisplayName}\"：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
+                DismissPanelAfterContextMenuAction();
+                LaunchTileEntry(entry, asAdmin: true);
+            };
+            menu.Items.Add(adminItem);
+        }
+
+        var pinItem = new MenuItem { Header = "固定到任务栏" };
+        pinItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            var resolved = ResolveShortcutTargetForPin(item.TargetPath);
+            var pinned = _pinToDock?.Invoke(item.TargetPath, item.DisplayName, resolved) ?? false;
+            ShowCategoryToast(pinned ? "已固定到任务栏" : "已在任务栏中固定", null);
+        };
+        menu.Items.Add(pinItem);
+
+        var revealTarget = ResolveRevealTarget(item.TargetPath);
+        if (revealTarget is not null)
+        {
+            var revealItem = new MenuItem { Header = "打开文件所在位置" };
+            revealItem.Click += (_, _) =>
+            {
+                DismissPanelAfterContextMenuAction();
+                _shellService.RevealInExplorer(revealTarget);
+            };
+            menu.Items.Add(revealItem);
+        }
+
+        var renameItem = new MenuItem { Header = "重命名" };
+        renameItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            BeginTileRename(entry);
+        };
+        menu.Items.Add(renameItem);
+
+        menu.Items.Add(new Separator());
+
+        var removeItem = new MenuItem { Header = "从开始菜单移除" };
+        removeItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            _startMenuManager.RemoveItem(item.Id);
+            ReloadStartItems(rebuildTabs: false);
+        };
+        menu.Items.Add(removeItem);
+
+        return menu;
+    }
+
+    private void DismissPanelAfterContextMenuAction()
+    {
+        _menuActionInvokedAt = Environment.TickCount64;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_isClosingPermanently || !IsVisible)
+                return;
+            _contextMenuOpen = false;
+            HidePanel();
+        });
+    }
+
+    private static bool CanRunAsAdmin(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return false;
+        if (SystemShellCatalog.IsShellClsidPath(targetPath) || UwpAppIdentity.IsAppsFolderPath(targetPath))
+            return false;
+        if (!File.Exists(targetPath))
+            return false;
+
+        var ext = Path.GetExtension(targetPath);
+        return ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Resolves .lnk targets so DockManager can build a stable AppKey for pinning.</summary>
+    private string? ResolveShortcutTargetForPin(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return null;
+        if (SystemShellCatalog.IsShellClsidPath(targetPath) || UwpAppIdentity.IsAppsFolderPath(targetPath))
+            return null;
+        return targetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            ? _shellService.ResolveShortcutTarget(targetPath)
+            : null;
+    }
+
+    private string? ResolveRevealTarget(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return null;
+        if (SystemShellCatalog.IsShellClsidPath(targetPath) || UwpAppIdentity.IsAppsFolderPath(targetPath))
+            return null;
+        if (!File.Exists(targetPath) && !Directory.Exists(targetPath))
+            return null;
+
+        if (targetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var resolved = _shellService.ResolveShortcutTarget(targetPath);
+            if (!string.IsNullOrWhiteSpace(resolved) &&
+                (File.Exists(resolved) || Directory.Exists(resolved)))
+            {
+                return resolved;
             }
         }
+        return targetPath;
     }
 
     private void ApplyFilter()
@@ -982,7 +1147,7 @@ public partial class StartPanelWindow : Window
             ? string.IsNullOrWhiteSpace(item.CategoryId)
             : string.Equals(item.CategoryId, _selectedCategoryId, StringComparison.Ordinal);
 
-    /// <summary>Rebuilds the category pills: the "Apps" pill followed by one pill per category.</summary>
+    /// <summary>Rebuilds the category pills: the "Apps" pill, one pill per category, then the trailing "+" capsule.</summary>
     private void RebuildCategoryTabs()
     {
         // Drop a selection that points at a category which no longer exists (e.g. config reload).
@@ -1004,6 +1169,11 @@ public partial class StartPanelWindow : Window
                 onClick: () => SelectCategoryTab(categoryId),
                 contextMenu: BuildCategoryContextMenu(categoryId));
         }
+
+        // Children.Clear() above detached the trailing "+" capsule; re-attach it last so new
+        // categories always append after the final pill. It stays out of _categoryTabs, so drag
+        // reorder and app-drop hit testing never treat it as a category.
+        CategoryTabPanel.Children.Add(AddCategoryButton);
 
         ScrollSelectedChipIntoView();
     }
@@ -1416,6 +1586,151 @@ public partial class StartPanelWindow : Window
         }
     }
 
+    // ===================================================================== Inline tile rename
+
+    private void BeginTileRename(TileEntry entry)
+    {
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
+        if (!_rootEntries.Contains(entry))
+            return;
+
+        var parent = entry.Name.Parent as Panel;
+        if (parent is null)
+            return;
+        var index = parent.Children.IndexOf(entry.Name);
+        if (index < 0)
+            return;
+
+        var box = new TextBox
+        {
+            Style = (Style)FindResource("SpTileRenameTextBoxStyle"),
+            Text = entry.Item.DisplayName,
+            MaxLength = StartMenuManager.MaxItemNameLength,
+            Width = Math.Max(44.0, entry.Tile.Width - 10.0)
+        };
+        _editingTileItemId = entry.Item.Id;
+        _editingTileOriginalName = entry.Item.DisplayName;
+        _tileRenameBox = box;
+        _tileRenameParent = parent;
+        _tileRenameIndex = index;
+        parent.Children[index] = box;
+        box.KeyDown += OnTileRenameKeyDown;
+        box.LostKeyboardFocus += OnTileRenameLostFocus;
+        entry.Tile.ToolTip = null;
+
+        if (!IsActive)
+        {
+            try { Activate(); } catch { }
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_isClosingPermanently || !ReferenceEquals(_tileRenameBox, box))
+                return;
+            try
+            {
+                if (!IsActive)
+                    Activate();
+                box.Focus();
+                Keyboard.Focus(box);
+                box.SelectAll();
+            }
+            catch
+            {
+                // Best-effort focus
+            }
+        });
+    }
+
+    private void OnTileRenameKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_finishingTileRename || !ReferenceEquals(sender, _tileRenameBox))
+            return;
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            FinishTileRename(commit: true);
+        }
+        else if (e.Key == Key.Space)
+        {
+            e.Handled = true;
+            if (sender is TextBox box && box.Text.Length < box.MaxLength)
+            {
+                var caret = box.CaretIndex;
+                box.Text = box.Text.Insert(caret, " ");
+                box.CaretIndex = caret + 1;
+            }
+        }
+    }
+
+    private void OnTileRenameLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_finishingTileRename || !ReferenceEquals(sender, _tileRenameBox))
+            return;
+        FinishTileRename(commit: true);
+    }
+
+    /// <summary>
+    /// Ends inline app-name editing in place: commits the typed name (blank keeps the previous
+    /// name) or restores it on cancel, then swaps the TextBox back for the tile label.
+    /// </summary>
+    private void FinishTileRename(bool commit)
+    {
+        if (_editingTileItemId is null || _tileRenameBox is null || _finishingTileRename)
+            return;
+
+        _finishingTileRename = true;
+        try
+        {
+            var itemId = _editingTileItemId;
+            var box = _tileRenameBox;
+            var entry = _rootEntries.FirstOrDefault(e =>
+                string.Equals(e.Item.Id, itemId, StringComparison.Ordinal));
+            if (entry is not null)
+            {
+                if (commit)
+                {
+                    var newName = box.Text.Trim();
+                    if (newName.Length > 0 &&
+                        !string.Equals(newName, entry.Item.DisplayName, StringComparison.Ordinal))
+                    {
+                        if (_startMenuManager.RenameItem(itemId, newName))
+                        {
+                            var stored = _startMenuManager.Items
+                                .FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal))?.DisplayName;
+                            entry.Name.Text = string.IsNullOrEmpty(stored) ? newName : stored;
+                        }
+                    }
+                    entry.Tile.ToolTip = entry.Name.Text;
+                }
+                else if (_editingTileOriginalName is not null)
+                {
+                    entry.Name.Text = _editingTileOriginalName;
+                    entry.Tile.ToolTip = entry.Name.Text;
+                }
+
+                if (_tileRenameParent is not null && _tileRenameIndex >= 0 &&
+                    _tileRenameIndex < _tileRenameParent.Children.Count &&
+                    ReferenceEquals(_tileRenameParent.Children[_tileRenameIndex], box))
+                {
+                    _tileRenameParent.Children[_tileRenameIndex] = entry.Name;
+                }
+            }
+        }
+        finally
+        {
+            _finishingTileRename = false;
+            _editingTileItemId = null;
+            _tileRenameBox = null;
+            _tileRenameParent = null;
+            _tileRenameIndex = -1;
+            _editingTileOriginalName = null;
+            _lastTileRenameEndedAt = Environment.TickCount64;
+        }
+    }
+
     // ===================================================================== Inline category editing
 
     private void BeginCategoryEdit(string categoryId, bool select)
@@ -1823,8 +2138,32 @@ public partial class StartPanelWindow : Window
             foreach (var t in customTabs)
                 t.Chip.RenderTransform = Transform.Identity;
 
+            // A previous settle may still hold a transform on the trailing "+" capsule; drop it
+            // so the captured center is a pure layout slot, same rule as the chips above.
+            if (AddCategoryButton.RenderTransform is TranslateTransform)
+                AddCategoryButton.RenderTransform = Transform.Identity;
+
+            var addBtnOldCenter = AddCategoryButton.TranslatePoint(new Point(0, 0), CategoryTabPanel).X
+                + AddCategoryButton.ActualWidth / 2.0;
+
             ReorderCategoryChips(customTabs);
             CategoryTabPanel.UpdateLayout();
+
+            // The capsule flows after the last chip, so slide it with the same FLIP spring the
+            // chips use instead of letting it jump to its new slot.
+            var addBtnNewCenter = AddCategoryButton.TranslatePoint(new Point(0, 0), CategoryTabPanel).X
+                + AddCategoryButton.ActualWidth / 2.0;
+            var addBtnDx = addBtnOldCenter - addBtnNewCenter;
+            if (Math.Abs(addBtnDx) >= 0.5 && SystemParameters.ClientAreaAnimation)
+            {
+                var addBtnTranslate = new TranslateTransform(addBtnDx, 0);
+                AddCategoryButton.RenderTransform = addBtnTranslate;
+                AnimateTransformTo(addBtnTranslate, 0, 0, 220, bounce: true, onCompleted: () =>
+                {
+                    if (ReferenceEquals(AddCategoryButton.RenderTransform, addBtnTranslate))
+                        AddCategoryButton.RenderTransform = Transform.Identity;
+                });
+            }
 
             foreach (var t in customTabs)
             {
@@ -1961,6 +2300,8 @@ public partial class StartPanelWindow : Window
             CategoryTabPanel.Children.Add(appsTab.Chip);
         foreach (var t in ordered)
             CategoryTabPanel.Children.Add(t.Chip);
+        // Keep the trailing "+" capsule last so reordered categories never push it off the row end.
+        CategoryTabPanel.Children.Add(AddCategoryButton);
 
         _categoryTabs.Clear();
         if (appsTab is not null)
@@ -2456,6 +2797,8 @@ public partial class StartPanelWindow : Window
     private void OnRootTileMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_isPickerOpen || _isDragging || _removeMode || _removeInProgress)
+            return;
+        if (_editingTileItemId is not null || _editingCategoryId is not null)
             return;
 
         // Reordering is disabled while a search filter is active (indices would be ambiguous)
@@ -3058,6 +3401,8 @@ public partial class StartPanelWindow : Window
             EndChipDrag(commit: false);
         if (_editingCategoryId is not null)
             FinishCategoryEdit(commit: true);
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
         BeginHideCategoryToast(clearPending: true);
         if (_removeMode)
             SetRemoveMode(false);
@@ -3452,10 +3797,45 @@ public partial class StartPanelWindow : Window
         }
     }
 
+    private void OnWindowPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Clicking anywhere outside an active inline editor commits it (covers non-focusable
+        // background clicks that would otherwise leave the TextBox focused).
+        if (_editingTileItemId is not null && _tileRenameBox is not null &&
+            !IsDescendantOf(e.OriginalSource as DependencyObject, _tileRenameBox))
+        {
+            FinishTileRename(commit: true);
+        }
+
+        if (_editingCategoryId is not null && _categoryEditBox is not null &&
+            !IsDescendantOf(e.OriginalSource as DependencyObject, _categoryEditBox))
+        {
+            FinishCategoryEdit(commit: true);
+        }
+    }
+
+    private static bool IsDescendantOf(DependencyObject? node, DependencyObject ancestor)
+    {
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, ancestor))
+                return true;
+            node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape)
             return;
+
+        if (_editingTileItemId is not null)
+        {
+            FinishTileRename(commit: false);
+            e.Handled = true;
+            return;
+        }
 
         if (_editingCategoryId is not null)
         {
