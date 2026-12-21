@@ -137,6 +137,43 @@ public partial class StartPanelWindow : Window
         public required string ComparisonKey { get; init; }
     }
 
+    private sealed class AllAppsPendingIcon
+    {
+        public required string TargetPath { get; init; }
+        public required Image Target { get; init; }
+        public required TextBlock Fallback { get; init; }
+        public required int PixelSize { get; init; }
+        public required string CacheKey { get; init; }
+    }
+
+    private sealed class AllAppsChildEntry
+    {
+        public required InstalledAppEntry App { get; init; }
+        public required Button Tile { get; init; }
+        public required Image Icon { get; init; }
+        public required TextBlock Fallback { get; init; }
+    }
+
+    /// <summary>One top-level row of the all-apps view (standalone app or expandable folder).</summary>
+    private sealed class AllAppsRowEntry
+    {
+        public required AllAppsItem Item { get; init; }
+        public required StackPanel Container { get; init; }
+        public required Button HeaderButton { get; init; }
+        public required RotateTransform ChevronRotate { get; init; }
+        public WrapPanel? ChildrenPanel { get; set; }
+        public List<AllAppsChildEntry> Children { get; } = [];
+        public bool ChildrenBuilt { get; set; }
+        public bool IsExpanded { get; set; }
+    }
+
+    /// <summary>Alphabetic section of the all-apps view (letter header + its rows).</summary>
+    private sealed class AllAppsSection
+    {
+        public required TextBlock Header { get; init; }
+        public List<AllAppsRowEntry> Rows { get; } = [];
+    }
+
     /// <summary>Floating copy of the dragged tile that tracks the pointer 1:1 (no easing while tracking).</summary>
     private sealed class DragGhostAdorner : Adorner
     {
@@ -304,6 +341,22 @@ public partial class StartPanelWindow : Window
     private bool _showHiddenSystemApps;
     private bool _removeMode;
     private bool _removeInProgress;
+
+    // All-apps view (read-only catalog grouped like the Windows Start menu)
+    private const double AllAppsRowIconDip = 22.0;
+    private const double AllAppsMiniIconDip = 12.0;
+    private const double AllAppsIconPrefetchDip = 140.0;
+    private bool _isAllAppsOpen;
+    private int _allAppsGeneration;
+    private bool _allAppsIconScanScheduled;
+    private CancellationTokenSource? _allAppsIconCts;
+    private IReadOnlyList<AllAppsItem> _allAppsItems = [];
+    private readonly List<AllAppsRowEntry> _allAppsRows = [];
+    private readonly List<AllAppsSection> _allAppsSections = [];
+    private readonly List<AllAppsPendingIcon> _allAppsPendingIcons = [];
+    // Panel-local icon cache (cleared when leaving the view / closing the panel); uses the
+    // transient icon path so browsing all apps never evicts Dock/desktop icons from the shared LRU.
+    private readonly Dictionary<string, BitmapSource> _allAppsIconCache = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _iconCts;
     private CancellationTokenSource? _pickerIconCts;
@@ -478,6 +531,14 @@ public partial class StartPanelWindow : Window
             EndChipDrag(commit: false);
         if (_isDragging)
             CancelDrag();
+        if (_isAllAppsOpen)
+        {
+            _isAllAppsOpen = false;
+            _allAppsGeneration++;
+            ResetAllAppsState();
+            if (AllAppsView is not null)
+                AllAppsView.Visibility = Visibility.Collapsed;
+        }
         StopCategoryToastTimer();
         _pendingCategoryUndo = null;
         ResetCategoryToastVisual();
@@ -503,7 +564,7 @@ public partial class StartPanelWindow : Window
             return;
 
         ApplyDwmAcrylicChrome();
-        if (!_isPickerOpen)
+        if (!_isPickerOpen && !_isAllAppsOpen)
             ReloadStartItems();
     }
 
@@ -569,6 +630,10 @@ public partial class StartPanelWindow : Window
         _showHiddenSystemApps = false;
         _removeMode = false;
         _removeInProgress = false;
+
+        _isAllAppsOpen = false;
+        _allAppsGeneration++;
+        ResetAllAppsState();
     }
 
     private void ScheduleSurfaceRelease()
@@ -652,10 +717,15 @@ public partial class StartPanelWindow : Window
     private void ShowRootView(bool reload)
     {
         var wasPickerOpen = _isPickerOpen;
+        var wasAllAppsOpen = _isAllAppsOpen;
         _isPickerOpen = false;
+        _isAllAppsOpen = false;
+        _allAppsGeneration++;
         CancelPickerIconLoads();
         _pickerGeneration++;
         PickerView.Visibility = Visibility.Collapsed;
+        ResetAllAppsState();
+        AllAppsView.Visibility = Visibility.Collapsed;
         RootView.Visibility = Visibility.Visible;
         if (_pickerEntries.Count > 0 || PickerPanel.Children.Count > 0 ||
             _pickerFiltered.Count > 0 || _pickerIconCache.Count > 0 ||
@@ -676,7 +746,7 @@ public partial class StartPanelWindow : Window
             ShowSystemAppsToggle.ToolTip = "显示系统应用";
         }
         ResetRemoveModeState();
-        if (wasPickerOpen)
+        if (wasPickerOpen || wasAllAppsOpen)
             _requestMemoryTrim?.Invoke();
 
         if (SearchBox.Text.Length > 0)
@@ -772,13 +842,15 @@ public partial class StartPanelWindow : Window
             AnimateCategorySwitchEntrance();
     }
 
-    private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name, Button? RemoveBadge) BuildAppTile(string displayName, bool isPicker)
+    private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name, Button? RemoveBadge) BuildAppTile(string displayName, bool isPicker, bool compact = false)
     {
         var rootIconDip = CurrentIconDip;
-        var iconDip = isPicker ? Math.Max(16.0, rootIconDip - 4.0) : rootIconDip;
+        var iconDip = compact
+            ? Math.Max(16.0, rootIconDip - 8.0)
+            : isPicker ? Math.Max(16.0, rootIconDip - 4.0) : rootIconDip;
         var iconGridDip = iconDip + 2.0;
-        var tileWidth = TileWidthForIcon(rootIconDip);
-        var tileHeight = TileHeightForIcon(rootIconDip);
+        var tileWidth = TileWidthForIcon(compact ? iconDip : rootIconDip);
+        var tileHeight = TileHeightForIcon(compact ? iconDip : rootIconDip);
         var fallbackFontSize = Math.Clamp(iconDip * 0.5, 13.0, 22.0);
 
         var iconImage = new Image
@@ -825,7 +897,7 @@ public partial class StartPanelWindow : Window
 
         Button? removeBadge = null;
         object tileContent = content;
-        if (!isPicker)
+        if (!isPicker && !compact)
         {
             var contentGrid = new Grid
             {
@@ -954,21 +1026,7 @@ public partial class StartPanelWindow : Window
     {
         var item = entry.Item;
         var menu = ThemePalette.CreateThemedContextMenu();
-        menu.Opened += (_, _) => _contextMenuOpen = true;
-        menu.Closed += (_, _) =>
-        {
-            _contextMenuOpen = false;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-            {
-                if (Environment.TickCount64 - _menuActionInvokedAt < 600)
-                    return;
-                if (!_isClosingPermanently && IsVisible && !IsActive &&
-                    _editingCategoryId is null && _editingTileItemId is null && !_isModalOpen)
-                {
-                    PressDeactivation();
-                }
-            });
-        };
+        WireContextMenuDismissTracking(menu);
 
         var openItem = new MenuItem { Header = "打开" };
         openItem.Click += (_, _) =>
@@ -1031,6 +1089,29 @@ public partial class StartPanelWindow : Window
         menu.Items.Add(removeItem);
 
         return menu;
+    }
+
+    /// <summary>
+    /// Keeps the panel alive while a context menu is open and closes it on the next tick after
+    /// the menu dismissed itself (unless a menu action was just invoked).
+    /// </summary>
+    private void WireContextMenuDismissTracking(ContextMenu menu)
+    {
+        menu.Opened += (_, _) => _contextMenuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            _contextMenuOpen = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (Environment.TickCount64 - _menuActionInvokedAt < 600)
+                    return;
+                if (!_isClosingPermanently && IsVisible && !IsActive &&
+                    _editingCategoryId is null && _editingTileItemId is null && !_isModalOpen)
+                {
+                    PressDeactivation();
+                }
+            });
+        };
     }
 
     private void DismissPanelAfterContextMenuAction()
@@ -1096,6 +1177,12 @@ public partial class StartPanelWindow : Window
 
     private void ApplyFilter()
     {
+        if (_isAllAppsOpen)
+        {
+            ApplyAllAppsFilter();
+            return;
+        }
+
         if (_isPickerOpen)
         {
             ApplyPickerFilter();
@@ -3764,6 +3851,774 @@ public partial class StartPanelWindow : Window
         }
     }
 
+    // ===================================================================== All-apps view
+
+    private void OnAllAppsClick(object sender, RoutedEventArgs e)
+    {
+        if (_isDragging)
+            CancelDrag();
+        if (_isChipDragging)
+            EndChipDrag(commit: false);
+        if (_editingCategoryId is not null)
+            FinishCategoryEdit(commit: true);
+        if (_editingTileItemId is not null)
+            FinishTileRename(commit: true);
+        BeginHideCategoryToast(clearPending: true);
+        if (_removeMode)
+            SetRemoveMode(false);
+
+        _isPickerOpen = false;
+        _pickerGeneration++;
+        CancelPickerIconLoads();
+        PickerView.Visibility = Visibility.Collapsed;
+
+        _isAllAppsOpen = true;
+        RootView.Visibility = Visibility.Collapsed;
+        AllAppsView.Visibility = Visibility.Visible;
+
+        ResetAllAppsState();
+        if (SearchBox.Text.Length > 0)
+            SearchBox.Text = string.Empty; // triggers ApplyAllAppsFilter with no rows yet
+
+        SearchPlaceholder.Text = "搜索所有应用...";
+        SearchPlaceholder.Visibility = Visibility.Visible;
+        AllAppsCountText.Text = string.Empty;
+        AllAppsEmptyHint.Text = "正在读取所有应用...";
+        AllAppsEmptyHint.Visibility = Visibility.Visible;
+        AllAppsScrollViewer.ScrollToTop();
+
+        var generation = ++_allAppsGeneration;
+        _ = LoadAllAppsAsync(generation);
+        SearchBox.Focus();
+    }
+
+    private async Task LoadAllAppsAsync(int generation)
+    {
+        IReadOnlyList<AllAppsItem> items;
+        try
+        {
+            items = await Task.Run(AllAppsCatalog.Enumerate).ConfigureAwait(false);
+        }
+        catch
+        {
+            items = [];
+        }
+
+        if (generation != _allAppsGeneration || _isClosingPermanently)
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (generation != _allAppsGeneration || _isClosingPermanently || !_isAllAppsOpen)
+                return;
+            PopulateAllApps(items);
+        });
+    }
+
+    private void PopulateAllApps(IReadOnlyList<AllAppsItem> items)
+    {
+        ResetAllAppsState();
+        _allAppsItems = items;
+        _allAppsIconCts = new CancellationTokenSource();
+
+        foreach (var group in AllAppsCatalog.GroupItems(items))
+        {
+            var header = BuildAllAppsSectionHeader(group.Letter, _allAppsSections.Count == 0);
+            var section = new AllAppsSection { Header = header };
+            _allAppsSections.Add(section);
+            AllAppsPanel.Children.Add(header);
+
+            foreach (var item in group.Items)
+            {
+                var row = BuildAllAppsRow(item);
+                section.Rows.Add(row);
+                _allAppsRows.Add(row);
+                AllAppsPanel.Children.Add(row.Container);
+            }
+        }
+
+        ApplyAllAppsFilter();
+    }
+
+    private static TextBlock BuildAllAppsSectionHeader(string letter, bool isFirst)
+    {
+        var header = new TextBlock
+        {
+            Text = letter,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(10, isFirst ? 2 : 12, 0, 3),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        header.SetResourceReference(TextBlock.ForegroundProperty, "SpTextSecondaryBrush");
+        return header;
+    }
+
+    private AllAppsRowEntry BuildAllAppsRow(AllAppsItem item)
+    {
+        var chevronRotate = new RotateTransform(0);
+        var chevron = new TextBlock
+        {
+            Text = "\uE76C",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(8, 0, 2, 0),
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = chevronRotate,
+            Visibility = item.IsFolder ? Visibility.Visible : Visibility.Collapsed
+        };
+        chevron.SetResourceReference(TextBlock.ForegroundProperty, "SpTextSecondaryBrush");
+
+        var nameText = new TextBlock
+        {
+            Text = item.DisplayName,
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
+        nameText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
+
+        var iconHost = new Grid
+        {
+            Width = 28,
+            Height = 28,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        if (item.IsFolder)
+        {
+            // 2×2 preview of the first four child icons (same language as the planned folder tile).
+            var miniGrid = new Grid
+            {
+                Width = AllAppsMiniIconDip * 2 + 2,
+                Height = AllAppsMiniIconDip * 2 + 2,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            miniGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            miniGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var count = Math.Min(4, item.Children.Count);
+            for (var i = 0; i < count; i++)
+            {
+                var child = item.Children[i];
+                var (cell, image, fallback) = BuildAllAppsIconCell(child.DisplayName, AllAppsMiniIconDip);
+                Grid.SetRow(cell, i / 2);
+                Grid.SetColumn(cell, i % 2);
+                miniGrid.Children.Add(cell);
+                EnqueueAllAppsIcon(child.TargetPath, image, fallback, AllAppsMiniIconDip);
+            }
+            iconHost.Children.Add(miniGrid);
+        }
+        else
+        {
+            var (cell, image, fallback) = BuildAllAppsIconCell(item.DisplayName, AllAppsRowIconDip);
+            iconHost.Children.Add(cell);
+            if (!string.IsNullOrWhiteSpace(item.TargetPath))
+                EnqueueAllAppsIcon(item.TargetPath, image, fallback, AllAppsRowIconDip);
+        }
+
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(iconHost, 0);
+        Grid.SetColumn(nameText, 1);
+        Grid.SetColumn(chevron, 2);
+        content.Children.Add(iconHost);
+        content.Children.Add(nameText);
+        content.Children.Add(chevron);
+
+        var header = new Button
+        {
+            Style = (Style)FindResource("SpAllAppsRowStyle"),
+            Content = content,
+            ToolTip = item.IsFolder ? $"{item.DisplayName}（{item.Children.Count} 项）" : item.DisplayName
+        };
+
+        var container = new StackPanel();
+        container.Children.Add(header);
+
+        var row = new AllAppsRowEntry
+        {
+            Item = item,
+            Container = container,
+            HeaderButton = header,
+            ChevronRotate = chevronRotate
+        };
+        header.Tag = row;
+
+        if (item.IsFolder)
+        {
+            header.Click += OnAllAppsFolderClick;
+            header.ContextMenu = BuildAllAppsFolderContextMenu(row);
+            var childrenPanel = new WrapPanel
+            {
+                Margin = new Thickness(30, 2, 0, 6),
+                Visibility = Visibility.Collapsed,
+                Opacity = 0
+            };
+            row.ChildrenPanel = childrenPanel;
+            container.Children.Add(childrenPanel);
+        }
+        else
+        {
+            header.Click += OnAllAppsStandaloneClick;
+            header.ContextMenu = BuildAllAppsEntryContextMenu(item.DisplayName, item.TargetPath);
+        }
+
+        return row;
+    }
+
+    private static (Grid Cell, Image Image, TextBlock Fallback) BuildAllAppsIconCell(string displayName, double dip)
+    {
+        var image = new Image
+        {
+            Width = dip,
+            Height = dip,
+            Stretch = Stretch.Uniform,
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+
+        var fallback = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Trim()[..1].ToUpperInvariant(),
+            FontSize = Math.Max(7.0, dip * 0.55),
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        fallback.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
+
+        var cell = new Grid
+        {
+            Width = dip + 1,
+            Height = dip + 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        cell.Children.Add(image);
+        cell.Children.Add(fallback);
+        return (cell, image, fallback);
+    }
+
+    private void OnAllAppsStandaloneClick(object sender, RoutedEventArgs e)
+    {
+        if (_isClosingPermanently || sender is not Button { Tag: AllAppsRowEntry row })
+            return;
+
+        var target = row.Item.TargetPath;
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        var name = row.Item.DisplayName;
+        HidePanel();
+        LaunchAllAppsTarget(name, target);
+    }
+
+    private void OnAllAppsChildClick(object sender, RoutedEventArgs e)
+    {
+        if (_isClosingPermanently || sender is not Button { Tag: AllAppsChildEntry entry })
+            return;
+
+        var target = entry.App.TargetPath;
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        var name = entry.App.DisplayName;
+        HidePanel();
+        LaunchAllAppsTarget(name, target);
+    }
+
+    private void LaunchAllAppsTarget(string displayName, string targetPath, bool asAdmin = false)
+    {
+        try
+        {
+            _shellService.OpenPath(targetPath, null, asAdmin);
+        }
+        catch (Exception ex)
+        {
+            if (asAdmin && ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 })
+                return; // User cancelled the UAC elevation prompt
+            MessageBox.Show($"无法启动 \"{displayName}\"：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private bool IsAllAppsEntryInStartMenu(string? targetPath)
+    {
+        var key = BoxManager.NormalizeTargetPathForComparison(targetPath);
+        if (string.IsNullOrEmpty(key))
+            return false;
+
+        return _startMenuManager.Items.Any(i =>
+            string.Equals(
+                BoxManager.NormalizeTargetPathForComparison(i.TargetPath),
+                key,
+                StringComparison.OrdinalIgnoreCase));
+    }
+
+    private ContextMenu BuildAllAppsEntryContextMenu(string displayName, string? targetPath)
+    {
+        var menu = ThemePalette.CreateThemedContextMenu();
+        WireContextMenuDismissTracking(menu);
+
+        var openItem = new MenuItem { Header = "打开" };
+        openItem.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(targetPath))
+                return;
+            DismissPanelAfterContextMenuAction();
+            LaunchAllAppsTarget(displayName, targetPath);
+        };
+        menu.Items.Add(openItem);
+
+        if (CanRunAsAdmin(targetPath))
+        {
+            var adminItem = new MenuItem { Header = "以管理员身份运行" };
+            adminItem.Click += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(targetPath))
+                    return;
+                DismissPanelAfterContextMenuAction();
+                LaunchAllAppsTarget(displayName, targetPath, asAdmin: true);
+            };
+            menu.Items.Add(adminItem);
+        }
+
+        var revealTarget = ResolveRevealTarget(targetPath);
+        if (revealTarget is not null)
+        {
+            var revealItem = new MenuItem { Header = "打开文件所在位置" };
+            revealItem.Click += (_, _) =>
+            {
+                DismissPanelAfterContextMenuAction();
+                _shellService.RevealInExplorer(revealTarget);
+            };
+            menu.Items.Add(revealItem);
+        }
+
+        menu.Items.Add(new Separator());
+
+        var addItem = new MenuItem { Header = "添加到开始菜单" };
+        addItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            if (string.IsNullOrWhiteSpace(targetPath))
+                return;
+            if (_startMenuManager.AddItem(targetPath, displayName))
+                ShowCategoryToast("已添加到开始菜单", null);
+        };
+        menu.Opened += (_, _) =>
+        {
+            var exists = IsAllAppsEntryInStartMenu(targetPath);
+            addItem.Header = exists ? "已在开始菜单中" : "添加到开始菜单";
+            addItem.IsEnabled = !exists;
+        };
+        menu.Items.Add(addItem);
+
+        return menu;
+    }
+
+    private ContextMenu BuildAllAppsFolderContextMenu(AllAppsRowEntry row)
+    {
+        var menu = ThemePalette.CreateThemedContextMenu();
+        WireContextMenuDismissTracking(menu);
+
+        var toggleItem = new MenuItem { Header = row.IsExpanded ? "收起" : "展开" };
+        toggleItem.Click += (_, _) =>
+        {
+            _menuActionInvokedAt = Environment.TickCount64;
+            ToggleAllAppsFolder(row);
+        };
+        menu.Opened += (_, _) =>
+        {
+            toggleItem.Header = row.IsExpanded ? "收起" : "展开";
+            toggleItem.IsEnabled = SearchBox.Text.Trim().Length == 0;
+        };
+        menu.Items.Add(toggleItem);
+
+        return menu;
+    }
+
+    private void OnAllAppsFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (_isClosingPermanently || sender is not Button { Tag: AllAppsRowEntry row })
+            return;
+
+        ToggleAllAppsFolder(row);
+    }
+
+    private void ToggleAllAppsFolder(AllAppsRowEntry row)
+    {
+        // While searching, folders are force-expanded to reveal matches; ignore manual toggles.
+        if (SearchBox.Text.Trim().Length > 0)
+            return;
+
+        row.IsExpanded = !row.IsExpanded;
+        if (row.IsExpanded)
+            EnsureAllAppsChildrenBuilt(row);
+
+        ApplyAllAppsRowExpansion(row, animate: true);
+        ScheduleAllAppsVisibleIconLoad();
+    }
+
+    private void EnsureAllAppsChildrenBuilt(AllAppsRowEntry row)
+    {
+        if (row.ChildrenBuilt || row.ChildrenPanel is null || !row.Item.IsFolder)
+            return;
+
+        row.ChildrenBuilt = true;
+        foreach (var child in row.Item.Children)
+        {
+            var (tile, iconImage, fallbackText, _, _) = BuildAppTile(child.DisplayName, isPicker: true, compact: true);
+            tile.ToolTip = child.DisplayName;
+
+            var entry = new AllAppsChildEntry { App = child, Tile = tile, Icon = iconImage, Fallback = fallbackText };
+            tile.Tag = entry;
+            tile.Click += OnAllAppsChildClick;
+            tile.ContextMenu = BuildAllAppsEntryContextMenu(child.DisplayName, child.TargetPath);
+
+            row.Children.Add(entry);
+            row.ChildrenPanel.Children.Add(tile);
+            EnqueueAllAppsIcon(child.TargetPath, iconImage, fallbackText, iconImage.Width);
+        }
+    }
+
+    private void ApplyAllAppsRowExpansion(AllAppsRowEntry row, bool animate)
+    {
+        if (row.ChildrenPanel is null)
+            return;
+
+        AnimateAllAppsChevron(row.ChevronRotate, row.IsExpanded ? 90.0 : 0.0, animate);
+
+        var panel = row.ChildrenPanel;
+        panel.BeginAnimation(UIElement.OpacityProperty, null);
+        if (panel.RenderTransform is TranslateTransform existingTranslate)
+            existingTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+
+        if (row.IsExpanded)
+        {
+            panel.Visibility = Visibility.Visible;
+            if (animate && SystemParameters.ClientAreaAnimation)
+                AnimateAllAppsChildrenIn(panel);
+            else
+            {
+                panel.Opacity = 1;
+                panel.RenderTransform = Transform.Identity;
+            }
+        }
+        else
+        {
+            panel.Visibility = Visibility.Collapsed;
+            panel.Opacity = 0;
+            panel.RenderTransform = Transform.Identity;
+        }
+    }
+
+    private static void AnimateAllAppsChevron(RotateTransform rotate, double targetAngle, bool animate)
+    {
+        var current = rotate.Angle;
+        rotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        rotate.Angle = targetAngle;
+        if (!animate || !SystemParameters.ClientAreaAnimation || Math.Abs(current - targetAngle) < 0.1)
+            return;
+
+        rotate.BeginAnimation(
+            RotateTransform.AngleProperty,
+            new DoubleAnimation(current, targetAngle, TimeSpan.FromMilliseconds(170))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
+    }
+
+    private static void AnimateAllAppsChildrenIn(FrameworkElement panel)
+    {
+        var translate = new TranslateTransform(0, 0);
+        panel.RenderTransform = translate;
+        panel.Opacity = 1;
+
+        var duration = TimeSpan.FromMilliseconds(170);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        panel.BeginAnimation(
+            UIElement.OpacityProperty,
+            new DoubleAnimation(0, 1, duration) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+        translate.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(6, 0, duration) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+    }
+
+    private void ApplyAllAppsFilter()
+    {
+        var query = SearchBox.Text.Trim();
+        SearchPlaceholder.Text = "搜索所有应用...";
+        SearchPlaceholder.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var visibleRows = 0;
+        foreach (var section in _allAppsSections)
+        {
+            var sectionVisibleRows = 0;
+            foreach (var row in section.Rows)
+            {
+                if (query.Length == 0)
+                {
+                    row.Container.Visibility = Visibility.Visible;
+                    sectionVisibleRows++;
+                    visibleRows++;
+                    if (row.Item.IsFolder)
+                    {
+                        row.ChevronRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                        row.ChevronRotate.Angle = row.IsExpanded ? 90 : 0;
+                        row.ChildrenPanel!.BeginAnimation(UIElement.OpacityProperty, null);
+                        row.ChildrenPanel.Opacity = row.IsExpanded ? 1 : 0;
+                        row.ChildrenPanel.Visibility = row.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
+                        if (row.ChildrenBuilt)
+                        {
+                            foreach (var childEntry in row.Children)
+                                childEntry.Tile.Visibility = Visibility.Visible;
+                        }
+                    }
+                    continue;
+                }
+
+                if (row.Item.IsFolder)
+                {
+                    var nameMatch = row.Item.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase);
+                    List<InstalledAppEntry>? matchedChildren = null;
+                    if (!nameMatch)
+                    {
+                        matchedChildren = [];
+                        foreach (var child in row.Item.Children)
+                        {
+                            if (child.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                child.TargetPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matchedChildren.Add(child);
+                            }
+                        }
+                        if (matchedChildren.Count == 0)
+                        {
+                            row.Container.Visibility = Visibility.Collapsed;
+                            continue;
+                        }
+                    }
+
+                    row.Container.Visibility = Visibility.Visible;
+                    EnsureAllAppsChildrenBuilt(row);
+                    foreach (var childEntry in row.Children)
+                    {
+                        childEntry.Tile.Visibility = nameMatch || (matchedChildren is not null && matchedChildren.Contains(childEntry.App))
+                            ? Visibility.Visible
+                            : Visibility.Collapsed;
+                    }
+
+                    row.ChildrenPanel!.Visibility = Visibility.Visible;
+                    row.ChildrenPanel.BeginAnimation(UIElement.OpacityProperty, null);
+                    row.ChildrenPanel.Opacity = 1;
+                    row.ChevronRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                    row.ChevronRotate.Angle = 90;
+                    sectionVisibleRows++;
+                    visibleRows++;
+                }
+                else
+                {
+                    var match = row.Item.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                (row.Item.TargetPath?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+                    row.Container.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                    if (match)
+                    {
+                        sectionVisibleRows++;
+                        visibleRows++;
+                    }
+                }
+            }
+
+            section.Header.Visibility = sectionVisibleRows > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        UpdateAllAppsSummary(visibleRows, query.Length > 0);
+        ScheduleAllAppsVisibleIconLoad();
+    }
+
+    private void UpdateAllAppsSummary(int visibleRows, bool filtering)
+    {
+        AllAppsCountText.Text = _allAppsRows.Count > 0
+            ? (filtering ? $"{visibleRows} / {_allAppsRows.Count} 项" : $"{_allAppsRows.Count} 项")
+            : string.Empty;
+
+        if (_allAppsRows.Count == 0)
+        {
+            AllAppsEmptyHint.Text = "没有读取到开始菜单中的应用。";
+            AllAppsEmptyHint.Visibility = Visibility.Visible;
+        }
+        else if (visibleRows == 0)
+        {
+            AllAppsEmptyHint.Text = "没有匹配的应用。";
+            AllAppsEmptyHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            AllAppsEmptyHint.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnAllAppsBackClick(object sender, RoutedEventArgs e)
+    {
+        ShowRootView(reload: true);
+        SearchBox.Focus();
+    }
+
+    private void OnAllAppsScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (_isAllAppsOpen)
+            ScheduleAllAppsVisibleIconLoad();
+    }
+
+    private void EnqueueAllAppsIcon(string targetPath, Image image, TextBlock fallback, double iconDip)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        var pixelSize = ShellIconService.ComputePhysicalIconPixels(iconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
+        var normalized = BoxManager.NormalizeTargetPathForComparison(targetPath);
+        var key = (string.IsNullOrEmpty(normalized) ? targetPath : normalized) + "|" + pixelSize;
+
+        if (_allAppsIconCache.TryGetValue(key, out var cached))
+        {
+            image.Source = cached;
+            image.Visibility = Visibility.Visible;
+            fallback.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _allAppsPendingIcons.Add(new AllAppsPendingIcon
+        {
+            TargetPath = targetPath,
+            Target = image,
+            Fallback = fallback,
+            PixelSize = pixelSize,
+            CacheKey = key
+        });
+    }
+
+    /// <summary>Defers the viewport scan to after layout so positions are valid.</summary>
+    private void ScheduleAllAppsVisibleIconLoad()
+    {
+        if (!_isAllAppsOpen || _allAppsIconScanScheduled || _allAppsPendingIcons.Count == 0)
+            return;
+
+        _allAppsIconScanScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            _allAppsIconScanScheduled = false;
+            if (!_isAllAppsOpen || _isClosingPermanently)
+                return;
+            LoadVisibleAllAppsIcons();
+        });
+    }
+
+    private void LoadVisibleAllAppsIcons()
+    {
+        var cts = _allAppsIconCts;
+        if (cts is null || cts.IsCancellationRequested || _isClosingPermanently || _allAppsPendingIcons.Count == 0)
+            return;
+
+        if (!AllAppsPanel.IsArrangeValid)
+        {
+            try { AllAppsScrollViewer.UpdateLayout(); } catch { return; }
+            if (!AllAppsPanel.IsArrangeValid)
+                return;
+        }
+
+        var viewportHeight = AllAppsScrollViewer.ViewportHeight;
+        if (viewportHeight <= 0)
+            return;
+
+        for (var i = _allAppsPendingIcons.Count - 1; i >= 0; i--)
+        {
+            var pending = _allAppsPendingIcons[i];
+            // The Image itself starts Collapsed (letter fallback shows until it loads), so use the
+            // fallback's visibility to tell whether the owning row/child is currently on screen.
+            if (!pending.Fallback.IsVisible)
+                continue;
+
+            double top;
+            try
+            {
+                top = pending.Target.TranslatePoint(new Point(0, 0), AllAppsScrollViewer).Y;
+            }
+            catch
+            {
+                continue;
+            }
+
+            var bottom = top + pending.Target.ActualHeight;
+            if (bottom < -AllAppsIconPrefetchDip || top > viewportHeight + AllAppsIconPrefetchDip)
+                continue;
+
+            _allAppsPendingIcons.RemoveAt(i);
+            _ = LoadAllAppsIconAsync(pending, cts.Token);
+        }
+    }
+
+    private async Task LoadAllAppsIconAsync(AllAppsPendingIcon pending, CancellationToken ct)
+    {
+        BitmapSource? bitmap = null;
+        try
+        {
+            bitmap = await _shellService.GetTransientIconForPathAsync(pending.TargetPath, pending.PixelSize, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Unreadable shell item: keep the letter fallback
+        }
+
+        if (bitmap is null || ct.IsCancellationRequested || _isClosingPermanently)
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (ct.IsCancellationRequested || _isClosingPermanently)
+                return;
+            _allAppsIconCache[pending.CacheKey] = bitmap;
+            pending.Target.Source = bitmap;
+            pending.Target.Visibility = Visibility.Visible;
+            pending.Fallback.Visibility = Visibility.Collapsed;
+        });
+    }
+
+    private void CancelAllAppsIconLoads()
+    {
+        var cts = _allAppsIconCts;
+        _allAppsIconCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+            try { cts.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>Drops the all-apps visual tree, pending icon loads and panel-local icon cache.</summary>
+    private void ResetAllAppsState()
+    {
+        CancelAllAppsIconLoads();
+        _allAppsItems = [];
+        _allAppsRows.Clear();
+        _allAppsSections.Clear();
+        _allAppsPendingIcons.Clear();
+        _allAppsIconCache.Clear();
+        _allAppsIconScanScheduled = false;
+        try { AllAppsPanel?.Children.Clear(); } catch { }
+    }
+
     // ===================================================================== Input & lifecycle
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
@@ -3777,6 +4632,34 @@ public partial class StartPanelWindow : Window
     {
         if (e.Key != Key.Enter)
             return;
+
+        if (_isAllAppsOpen)
+        {
+            foreach (var row in _allAppsRows)
+            {
+                if (row.Container.Visibility != Visibility.Visible)
+                    continue;
+
+                if (!row.Item.IsFolder)
+                {
+                    e.Handled = true;
+                    OnAllAppsStandaloneClick(row.HeaderButton, new RoutedEventArgs());
+                    return;
+                }
+
+                if (row.IsExpanded && row.ChildrenPanel?.Visibility == Visibility.Visible)
+                {
+                    var firstChild = row.Children.FirstOrDefault(c => c.Tile.Visibility == Visibility.Visible);
+                    if (firstChild is not null)
+                    {
+                        e.Handled = true;
+                        OnAllAppsChildClick(firstChild.Tile, new RoutedEventArgs());
+                        return;
+                    }
+                }
+            }
+            return;
+        }
 
         if (_isPickerOpen)
         {
@@ -3861,6 +4744,13 @@ public partial class StartPanelWindow : Window
         if (_removeMode)
         {
             SetRemoveMode(false);
+            e.Handled = true;
+            return;
+        }
+
+        if (_isAllAppsOpen)
+        {
+            ShowRootView(reload: true);
             e.Handled = true;
             return;
         }

@@ -20,7 +20,7 @@
 # 构建（必须 0 warning / 0 error）
 dotnet build DeskGrid.sln -c Release
 
-# 测试（157 个，全部通过）
+# 测试（167 个，全部通过）
 dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
 
 # 发布自包含单文件 exe（旧 exe 正在运行时换个新输出目录，否则 GenerateBundle 会失败）
@@ -30,7 +30,7 @@ dotnet publish src/DeskGrid.App/DeskGrid.App.csproj -c Release -r win-x64 \
   -o publish/win-x64-standalone-<new>
 ```
 
-- 最新产物：`publish/win-x64-standalone-21/DeskGrid.exe`（~63MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
+- 最新产物：`publish/win-x64-standalone-24/DeskGrid.exe`（~63MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
 - 用户本机配置：`%APPDATA%\DeskGrid\config.json`（首次运行自动生成）。
 - 改代码后先 build + 跑全部测试，再重新 publish 给用户试；提交只提交源码/测试/文档。
 
