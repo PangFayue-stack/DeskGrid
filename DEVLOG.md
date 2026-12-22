@@ -55,9 +55,11 @@
 | `ebc61c0` | release: v0.3.8（上游：自定义开始面板、盒子列表视图 & Intellihide 修复） |
 | `7920a46` | feat(start-panel): category tags, richer tile menu and grouped all-apps view (#2)（上游 squash 合并 PR #2） |
 | `d0eb8a1` | Merge remote-tracking branch 'upstream/main' into start-panel |
+| `fe02d45` | 更新配置（同步状态、测试数、本机环境、发布产物） |
+| `0d3f388` | feat(dock): add Aero Peek on preview hover and refine hover-click behavior（悬停打开的多窗口预览点击改为激活/最小化主窗口；首次悬停 400ms；缩略图停留 500ms 触发 DWM Aero Peek，跨缩略图秒切 + 150ms 离开宽限，Dock/预览排除在透视外） |
 
-**测试**：**173 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
-**最新可执行文件**：`publish/win-x64-standalone-13/DeskGrid.exe`（本机已发布）。
+**测试**：**174 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
+**最新可执行文件**：`publish/win-x64-standalone-17/DeskGrid.exe`（本机已发布）。
 **同步状态**：本地 `main` 与 `origin/main` 均为 `upstream/main` `7920a46`；`start-panel` 已合并 `upstream/main`（`d0eb8a1`）。
 
 ---
@@ -162,6 +164,15 @@
 - **视图**：`StartPanelWindow` 第三种面板内视图 `AllAppsView`（`RootView`/`PickerView` 同级，不持久化、不改配置；旧 Picker 与底栏「＋」保留不动）：标题「← 所有应用 + N 项」、共享搜索框（placeholder 切「搜索所有应用...」）、纵向行列表（`SpAllAppsRowStyle` 40 高卡片 hover）：文件夹行图标为前 4 个子项 2×2 迷你图标、右侧 chevron（展开旋转 90°）；点击文件夹才展开，展开后缩进显示 `BuildAppTile(..., isPicker:true, compact:true)` 紧凑磁贴网格（图标 `root-8`，20ms 级一次性淡入+6→0 位移，170ms），可同时展开多个；点击应用/子项直接 `OpenPath` 启动并关闭面板。**字母分段（Windows 样式）**：`AllAppsCatalog.GroupItems` 把顶层项分成 A–Z 与末尾 `#` 段，段首显示小号半粗字母（非首段上间距 12px）；中文按拼音首字母归档并与英文同段、段内按 `zh-CN` 排序（如 A 段同时有「阿波罗工具」与 Alpha Tool）；数字/符号开头归 `#` 段排最后。拼音首字母：GB2312 一级字表（3755 字，按拼音有序）+ GBK 码位边界表精确映射；一级字表外的二级/生僻汉字用 zh-CN 排序规则与 23 个拼音锚点字比较兜底（如「飓」→J、「淼」→M），其余无法归类的字符归 `#`。搜索时只显示有可见行的段首，清空恢复。搜索时匹配的文件夹自动展开并只显示匹配子项，清空后恢复手动展开态；Enter 启动首个可见项；Esc/返回按钮回根视图。**右键菜单**：独立应用行与展开后的子项磁贴：「打开 / 以管理员身份运行（同根视图规则）/ 打开文件所在位置（同根视图规则）/ 添加到开始菜单（已在开始菜单中时禁用并显示「已在开始菜单中」，打开菜单时动态刷新；添加成功用胶囊 Toast「已添加到开始菜单」，面板保持打开）」；文件夹行：「展开 / 收起」（搜索中禁用）。菜单打开/关闭与面板失焦联动复用 `WireContextMenuDismissTracking`；`_menuActionInvokedAt` 防止添加后误隐藏面板；`CategoryToast` 从 `RootView` 挪到外层内容 Grid 的 Row 1（`Margin` bottom 50 保持原来在底栏上方 8px 的位置），因此根视图/所有应用视图共用同一个 Toast。
 - **图标与内存**：行图标/迷你图标/子项图标按需排队（`_allAppsPendingIcons`），滚动与展开时只对视口 ±140dip 内的可见项调用 `GetTransientIconForPathAsync`（面板本地 `_allAppsIconCache`，不污染全局 LRU），离开视图/关闭面板时 `ResetAllAppsState` 清空行树、队列、缓存并取消 CTS，`ShowRootView` 离开时触发 `requestMemoryTrim`。
 
+### 3.8 Dock 悬停预览与 Aero Peek（2026-12-22）
+
+- **悬停延时**：`DockPreviewHoverPolicy.HoverOpenDelayMs = 400`（对齐 Windows 任务栏缩略图 ~400ms 悬停延迟）；打开预览后再滑到别的运行应用 75ms 快切；离开 180ms 过桥宽限。
+- **点击语义**：跟踪 `_activePopupOpenedByClick`。点击打开的预览，再点同一图标仍为收起；**悬停打开的预览**点击不再被吞掉——单窗口按普通点击激活/最小化，多窗口走 `DockManager.DecidePrimaryWindowAction`（活动窗口在前台则最小化，否则激活第一个未最小化窗口），与 Windows 任务栏一致。
+- **Aero Peek（peekType 3）**：`WindowListPopup` 卡片/紧凑行悬停发出 `ThumbnailPeekStarted(hwnd)` / `ThumbnailPeekEnded` / `ThumbnailPeekCanceled`；`DockWindow` 在缩略图上停留 500ms 后经 `DwmPeekService.TrySetWindowPeek(true, targetHwnd, dockHwnd)` 调用 `dwmapi.dll` 序号 `#113`（`DwmpActivateLivePreview`，Win10+ 5 参数），透视该窗口。已在透视时跨到另一张缩略图立即切换（150ms 离开宽限覆盖卡片间隙）；点卡片/×/移出预览/关闭预览/隐藏 Dock/退出清理都会结束透视。
+- **排除与开关**：`DockWindow`（`SourceInitialized`）与 `WindowListPopup`（`Show()` 后）设置 `DWMWA_EXCLUDED_FROM_PEEK (12) = 1` 保持透视时可见；启动前读取 `HKCU\Software\Microsoft\Windows\DWM\EnableAeroPeek`（缺省视为开启）；所有 DWM 调用 fail-soft 返回 false，不影响普通预览。
+- **已知现象**：DWM 原生透视全系统生效，多显示器下其他屏会短暂显示桌面壁纸（Win10 蓝底），这是 Windows 原生 Aero Peek 行为，未做单屏隔离。
+- **测试**：`DockPeekPolicyTests`（500ms 延迟、150ms 离开宽限、启动条件），全量 174 个测试通过。
+
 ---
 
 ## 4. 内存问题排查记录（2026-12-17）
@@ -232,4 +243,4 @@
 - 主题/材质：Win10 走 `DwmBackdropService.ApplyWin10AcrylicFallback`，Win11 走 `DWMWA_SYSTEMBACKDROP_TYPE`；`ApplyAcrylicPopupChrome` 是 ControlCenter 与开始面板共用的 Chrome 设置。
 - 本地 UI 调试时直接运行 exe 会隐藏原生任务栏；通过托盘「安全退出」恢复；若进程异常退出，`taskbar_hidden.flag` 会在下次启动恢复。
 - `publish/` 不在 git 跟踪中；`bin/` `obj/` 也已忽略。
-- **测试命令**：`"$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（本机 SDK 在 `C:\Users\V02141\.dotnet`，PATH 里的 `dotnet` 无 SDK）；当前 **173** 个测试（2026-12-22 实测全过）。
+- **测试命令**：`"$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（本机 SDK 在 `C:\Users\V02141\.dotnet`，PATH 里的 `dotnet` 无 SDK）；当前 **174** 个测试（2026-12-22 实测全过）。

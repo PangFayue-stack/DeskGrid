@@ -17,7 +17,7 @@ DeskGrid/
 │  └─ DeskGrid.Win32/        # Win32/DWM/Shell COM 包装、图标、系统服务
 ├─ tests/DeskGrid.Tests/     # 手写 [TestFact] 测试运行器 + 各测试类
 ├─ docs/                     # 上游文档（PRD 等）
-└─ publish/                  # 本地发布产物（gitignore）；最新：win-x64-standalone-13/
+└─ publish/                  # 本地发布产物（gitignore）；最新：win-x64-standalone-17/
 ```
 
 ---
@@ -42,6 +42,9 @@ DeskGrid/
 | `tests/DeskGrid.Tests/StartMenuManagerTests.cs` | 新增，改 | 22 个测试：AddItem 去重/持久化、MoveItem 重排/clamp/持久化、RenameItem（trim/32 字截断/持久化/非法拒绝）、RemoveItem、UseCustomStartPanel 默认值与旧配置容错、IconSize 默认/clamp/持久化、ConfigSanitize 修复缺失字段；分类 13 个：MoveItemWithinCategory（分类内重排/clamp/仅未分类）、MoveItemToCategory（归类/移出/非法 id）、AddCategory（上限/截断/空名）、RenameCategory、MoveCategory（排序/clamp/持久化）、RemoveCategory（应用回「应用」页）、RemoveCategoryWithSnapshot/RestoreCategory（恢复顺序/条目/持久化/重复拒绝、保留期间改归其他分类的条目、满额拒绝）、Sanitize 分类容错 ×3（数量/孤儿、Id 去重/补 Id、名字截断/空白引用归一）。 |
 | `tests/DeskGrid.Tests/InstalledAppFilterTests.cs` | 新增 | 5 个测试：内置应用隐藏规则（UWP/帮助卸载/管理工具）与 RemoveHidden 顺序保持。 |
 | `tests/DeskGrid.Tests/AllAppsCatalogTests.cs` | 新增 | 10 个测试（全部使用通用示例名）：文件夹分组/主应用→帮助→卸载排序/忽略非启动文件、单子项文件夹提升、空目录忽略、顶层混排、多根目录合并去重、同名散落链接被文件夹覆盖、`MergeFlatApps` 去重排序与原列表返回、`GetGroupLetter`（英文/中文拼音/数字符号/二级汉字兜底）、`GroupItems`（中英同段、`#` 排最后）。 |
+| `src/DeskGrid.Core/Services/DockPreviewHoverPolicy.cs` | 改 | Dock 悬停预览交互策略：`HoverOpenDelayMs = 400`、`HoverSwitchDelayMs = 75`、`HoverCloseGraceDelayMs = 180`；`DecideClickPreviewAction` 增加 `activePopupOpenedByClick`，悬停打开的预览点击不再收起，而是 `DismissHoverPreviewAndActivatePrimary`。 |
+| `src/DeskGrid.Core/Services/DockPeekPolicy.cs` | 新增 | Aero Peek 策略：`PeekDelayMs = 500`、`PeekLeaveGraceMs = 150`、`CanStartPeek`。 |
+| `src/DeskGrid.Win32/Services/DwmPeekService.cs` | 新增 | DWM 序号 `#113` `DwmpActivateLivePreview`（peekType 3）封装、`EnableAeroPeek` 注册表读取、`DWMWA_EXCLUDED_FROM_PEEK` 设置；全部 fail-soft。说明见 DEVLOG §3.8。 |
 
 ---
 
@@ -56,7 +59,7 @@ DeskGrid/
 | `Views/DesktopBoxWindow.xaml(.cs)` | 桌面分区盒子（虚拟盒子/目录映射）。 |
 | `Views/SettingsWindow.xaml(.cs)` | 偏好设置窗口，左侧导航（外观与桌面 / Dock 栏 / 配置与备份 / 关于与支持 / **开始菜单**），滑块/下拉/开关写入配置并回调 `_onSettingsApplied`。开始菜单区（`NavStartMenuRadio`/`StartMenuSection`）已实现：`UseCustomStartPanel` 开关 + 图标大小滑条（`StartMenuIconSizeSlider`，20–44）。 |
 | `Views/ControlCenterWindow.xaml(.cs)` + `ViewModels/ControlCenterViewModel.cs` | 亚克力 Bento 控制中心；**开始面板的 DWM Acrylic Chrome、失焦隐藏、隐藏后释放 HWND 的写法参考此窗口**。 |
-| `Views/WindowListPopup.xaml(.cs)` | 悬停窗口预览弹窗/DWM 缩略图（参考 `WindowListPopup` 的弹窗定位与关闭）。 |
+| `Views/WindowListPopup.xaml(.cs)` | 悬停窗口预览弹窗/DWM 缩略图；卡片/紧凑行悬停发出 `ThumbnailPeekStarted(hwnd)` / `ThumbnailPeekEnded` / `ThumbnailPeekCanceled` 驱动 Aero Peek（见 DEVLOG §3.8）。 |
 | `Controls/DockMagnifyingPanel.cs` | Dock 图标波浪放大（`RenderTransform`，空闲冻结）。 |
 | `Helpers/ThemePalette.cs` | 深浅色主题、动态资源 brush（`Dg*` 资源），`CreateThemedContextMenu()`。 |
 | `src/DeskGrid.Core/Services/DragReorderCalculator.cs` | Dock 固定项拖拽重排的纯计算逻辑（开始面板的拖拽没有直接使用它，是独立实现）。 |
@@ -105,7 +108,7 @@ DeskGrid/
 | `Program.cs` | 手写测试运行器：扫描所有带 `[TestFact]` 的公开实例/静态方法（支持 `async Task`），打印 PASS/FAIL 与 Summary，失败返回非零退出码。 |
 | `StartMenuManagerTests.cs` | 本次新增 22 个测试（含 UseCustomStartPanel / IconSize / 分类）。 |
 | `InstalledAppFilterTests.cs` | 本次新增 5 个测试（内置应用过滤规则）。 |
-| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 130 个测试（全过；v0.3.7 合并后）。全部 173 个测试 2026-12-22 实测通过。 |
+| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 130 个测试（全过；v0.3.7 合并后）。全部 174 个测试 2026-12-22 实测通过。 |
 
 ---
 
