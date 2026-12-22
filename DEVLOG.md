@@ -57,9 +57,10 @@
 | `d0eb8a1` | Merge remote-tracking branch 'upstream/main' into start-panel |
 | `fe02d45` | 更新配置（同步状态、测试数、本机环境、发布产物） |
 | `0d3f388` | feat(dock): add Aero Peek on preview hover and refine hover-click behavior（悬停打开的多窗口预览点击改为激活/最小化主窗口；首次悬停 400ms；缩略图停留 500ms 触发 DWM Aero Peek，跨缩略图秒切 + 150ms 离开宽限，Dock/预览排除在透视外） |
+| `16500af` | feat(dock): switch virtual desktops with mouse wheel over Dock pill（Dock 胶囊滚轮切换虚拟桌面：上滚=左、下滚=右、不循环；复用现有全局鼠标钩子捕获 WM_MOUSEWHEEL；触摸板小增量累积、300ms 冷却；`Dock.EnableWheelDesktopSwitch` 默认开 + 设置 → Dock 栏开关；+5 测试） |
 
-**测试**：**174 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
-**最新可执行文件**：`publish/win-x64-standalone-17/DeskGrid.exe`（本机已发布）。
+**测试**：**179 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
+**最新可执行文件**：`publish/win-x64-standalone-27/DeskGrid.exe`（本机已发布）。
 **同步状态**：本地 `main` 与 `origin/main` 均为 `upstream/main` `7920a46`；`start-panel` 已合并 `upstream/main`（`d0eb8a1`）。
 
 ---
@@ -172,6 +173,16 @@
 - **排除与开关**：`DockWindow`（`SourceInitialized`）与 `WindowListPopup`（`Show()` 后）设置 `DWMWA_EXCLUDED_FROM_PEEK (12) = 1` 保持透视时可见；启动前读取 `HKCU\Software\Microsoft\Windows\DWM\EnableAeroPeek`（缺省视为开启）；所有 DWM 调用 fail-soft 返回 false，不影响普通预览。
 - **已知现象**：DWM 原生透视全系统生效，多显示器下其他屏会短暂显示桌面壁纸（Win10 蓝底），这是 Windows 原生 Aero Peek 行为，未做单屏隔离。
 - **测试**：`DockPeekPolicyTests`（500ms 延迟、150ms 离开宽限、启动条件），全量 174 个测试通过。
+
+### 3.9 Dock 胶囊滚轮切换虚拟桌面（2026-12-22）
+
+- **触发**：鼠标停在 Dock 胶囊（`DockPill`）上滚动滚轮 → **上滚切到左侧（上一个）桌面，下滚切到右侧（下一个）桌面**，行为等同 `Ctrl+Win+←/→`；Windows 原生在首/尾桌面停止，不做循环。仅作用于 DeskGrid 自己的 Dock 胶囊，不响应原生任务栏。
+- **捕获**：Dock 是 `WS_EX_NOACTIVATE`，WPF `MouseWheel` 在别的应用前台时不可靠，因此复用 `DesktopHostService` 常驻的 `WH_MOUSE_LL` 钩子（原用于空桌面双击与托盘 peek 点击）：回调里识别 `WM_MOUSEWHEEL`，取 `MSLLHOOKSTRUCT.pt` 屏幕坐标与 `mouseData >> 16` 带符号增量；忽略 `LLMHF_INJECTED` 注入事件；始终 `CallNextHookEx` 不吞事件；经 `BeginInvoke(DispatcherPriority.Input)` 抛 `GlobalMouseWheel` 事件到 UI 线程。
+- **命中**：`App.OnGlobalMouseWheel` 先查 `_config.Dock.EnableWheelDesktopSwitch`，再遍历 `_dockWindows` 调 `DockWindow.IsScreenPointOnDockPill(x, y)`（实时 `DockPill` 物理矩形/缓存 `_cachedDockPillPhysicalRect`；`IsVisible && IsHitTestVisible` 且非软隐藏/托盘 peek/全屏隐藏；不用整个窗口，避开顶部 32 DIP headroom）。不在胶囊上则 `Reset()` 累积量。
+- **策略**（`DockWheelSwitchPolicy` / `DockWheelSwitchAccumulator`，Core）：一格 ±120；触摸板等小增量累加到 120 才触发；滚动方向反转自然抵消；触发后消耗一格，余量保留；同一时间 300ms 冷却内吞掉（不排队），避免快速滑动连切多个桌面；`MapDirection` 正增量（上滚）→ `PreviousDesktop(-1)`，负增量 → `NextDesktop(+1)`。
+- **切换**：`SystemShellActionService.SwitchVirtualDesktop(direction)` 用 `keybd_event` 依序按 `Win↓ → Ctrl↓ → ←/→↓↑ → Ctrl↑ → Win↑`（与该服务已有的 Win+R / Win+D / Win+B 模拟方式一致，无未公开 COM 依赖）。
+- **设置**：`DockConfig.EnableWheelDesktopSwitch`（默认 `true`，旧配置缺省自动为 true；`FirstRunInitializer` 显式写入），设置 → Dock 栏「Dock 体验与动效」新增复选框 `WheelDesktopSwitchCheck`。
+- **测试**：`DockWheelSwitchPolicyTests`（方向映射、小增量累积、300ms 冷却丢弃、反向抵消/Reset、默认值），全量 **179** 个通过。
 
 ---
 
