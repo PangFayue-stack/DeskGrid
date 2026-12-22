@@ -91,6 +91,8 @@ public partial class DockWindow : Window
     private string? _pendingHoverPreviewSlotId;
     private string? _suppressedHoverSlotId;
     private ContextMenu? _activeContextMenu;
+    private long _activeContextMenuOpenedAt;
+    private readonly StartMenuForegroundWatcher _contextMenuForegroundWatcher = new();
     private Point _dragStartPoint;
     private DockSlotItem? _dragCandidate;
     private Border? _dragCandidateTile;
@@ -378,6 +380,7 @@ public partial class DockWindow : Window
         PinnedPanel.DisposeResources();
         RunningPanel.DisposeResources();
         DockGlassSurface.DisposeResources();
+        _contextMenuForegroundWatcher.Dispose();
         CancelFadeAnimation();
         if (_isTrayPeekDodging || _isIntellihideSoftHidden)
         {
@@ -2281,10 +2284,99 @@ public partial class DockWindow : Window
 
     private void CloseActiveContextMenu()
     {
-        if (_activeContextMenu is not null)
+        var menu = _activeContextMenu;
+        _activeContextMenu = null;
+        _contextMenuForegroundWatcher.Stop();
+        if (menu is not null)
         {
-            _activeContextMenu.IsOpen = false;
-            _activeContextMenu = null;
+            try { menu.IsOpen = false; } catch { }
+        }
+        UpdateGlobalMouseDismissSubscription();
+    }
+
+    private void OpenActiveContextMenu(ContextMenu menu)
+    {
+        CloseActiveContextMenu();
+        menu.Opened += OnActiveContextMenuOpened;
+        menu.Closed += OnActiveContextMenuClosed;
+        _activeContextMenu = menu;
+        _activeContextMenuOpenedAt = Environment.TickCount64;
+        menu.IsOpen = true;
+        UpdateGlobalMouseDismissSubscription();
+    }
+
+    private void OnActiveContextMenuOpened(object sender, RoutedEventArgs e)
+    {
+        _activeContextMenuOpenedAt = Environment.TickCount64;
+        _contextMenuForegroundWatcher.Start(OnContextMenuForegroundChanged);
+        UpdateGlobalMouseDismissSubscription();
+    }
+
+    private void OnActiveContextMenuClosed(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu closed)
+        {
+            closed.Opened -= OnActiveContextMenuOpened;
+            closed.Closed -= OnActiveContextMenuClosed;
+            if (ReferenceEquals(_activeContextMenu, closed))
+            {
+                _activeContextMenu = null;
+                _contextMenuForegroundWatcher.Stop();
+            }
+        }
+        UpdateGlobalMouseDismissSubscription();
+    }
+
+    private void OnContextMenuForegroundChanged()
+    {
+        if (_isClosed || _activeContextMenu is not { IsOpen: true })
+            return;
+
+        // Skip the foreground notification raised synchronously by the menu surface itself.
+        if (Environment.TickCount64 - _activeContextMenuOpenedAt < 120)
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_isClosed)
+                return;
+            if (_activeContextMenu is { IsOpen: true })
+                CloseActiveContextMenu();
+        });
+    }
+
+    private static bool TryGetContextMenuPhysicalRect(ContextMenu menu, out PhysicalRect rect)
+    {
+        rect = default;
+        if (!menu.IsOpen || !menu.IsLoaded)
+            return false;
+
+        if (DisplayMonitorService.TryGetVisualHostPhysicalRect(menu, out rect))
+            return true;
+
+        if (!menu.IsVisible || menu.ActualWidth <= 0 || menu.ActualHeight <= 0 ||
+            PresentationSource.FromVisual(menu) is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var topLeft = menu.PointToScreen(new Point(0, 0));
+            var bottomRight = menu.PointToScreen(new Point(menu.ActualWidth, menu.ActualHeight));
+            var left = (int)Math.Floor(Math.Min(topLeft.X, bottomRight.X));
+            var top = (int)Math.Floor(Math.Min(topLeft.Y, bottomRight.Y));
+            var right = (int)Math.Ceiling(Math.Max(topLeft.X, bottomRight.X));
+            var bottom = (int)Math.Ceiling(Math.Max(topLeft.Y, bottomRight.Y));
+            if (right <= left || bottom <= top)
+                return false;
+
+            rect = new PhysicalRect(left, top, right, bottom);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -2327,11 +2419,6 @@ public partial class DockWindow : Window
 
         var menu = ThemePalette.CreateThemedContextMenu();
         menu.Placement = PlacementMode.MousePoint;
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_activeContextMenu, menu))
-                _activeContextMenu = null;
-        };
 
         var addPinnedMi = new MenuItem { Header = "添加固定应用..." };
         addPinnedMi.Click += (_, _) =>
@@ -2370,8 +2457,7 @@ public partial class DockWindow : Window
         AppendDockSystemMenuItems(menu);
 
         menu.PlacementTarget = DockPill;
-        _activeContextMenu = menu;
-        menu.IsOpen = true;
+        OpenActiveContextMenu(menu);
         e.Handled = true;
     }
 
@@ -2515,14 +2601,8 @@ public partial class DockWindow : Window
             menu.Items.Add(closeAllMi);
         }
 
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_activeContextMenu, menu))
-                _activeContextMenu = null;
-        };
         ApplyContextMenuPlacementForEdge(menu, target);
-        _activeContextMenu = menu;
-        menu.IsOpen = true;
+        OpenActiveContextMenu(menu);
     }
 
     private void ApplyContextMenuPlacementForEdge(ContextMenu menu, UIElement target)
@@ -2573,7 +2653,8 @@ public partial class DockWindow : Window
         if (_desktopHost is null)
             return;
 
-        var needsSubscription = !_isClosed && (PowerMenuPopup.IsOpen || _activePopup is not null);
+        var needsSubscription = !_isClosed &&
+            (PowerMenuPopup.IsOpen || _activePopup is not null || _activeContextMenu is { IsOpen: true });
         if (needsSubscription && !_globalMouseDismissSubscribed)
         {
             _desktopHost.GlobalMouseButtonDown += OnGlobalMouseButtonDown;
@@ -2602,6 +2683,8 @@ public partial class DockWindow : Window
 
         if (PowerMenuPopup.IsOpen)
             ClosePowerMenuPopup(resetClockHighlight: true);
+        if (_activeContextMenu is { IsOpen: true })
+            CloseActiveContextMenu();
     }
 
     private void OnGlobalMouseButtonDown(object? sender, GlobalMouseButtonEventArgs e)
@@ -2646,6 +2729,19 @@ public partial class DockWindow : Window
             {
                 DismissActiveWindowPopup();
             }
+        }
+
+        if (_activeContextMenu is { IsOpen: true } activeContextMenu &&
+            Environment.TickCount64 - _activeContextMenuOpenedAt >= 120 &&
+            TryGetContextMenuPhysicalRect(activeContextMenu, out var menuRect) &&
+            PopupDismissEvaluator.ShouldDismissOnGlobalMouseDown(
+                isPopupOpen: true,
+                isSuppressedByModalDialog: false,
+                clickScreenX: e.ScreenX,
+                clickScreenY: e.ScreenY,
+                popupBoundsPx: menuRect))
+        {
+            CloseActiveContextMenu();
         }
 
         UpdateGlobalMouseDismissSubscription();
@@ -2923,11 +3019,6 @@ public partial class DockWindow : Window
 
         var menu = ThemePalette.CreateThemedContextMenu();
         ApplyContextMenuPlacementForEdge(menu, SettingsButton);
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_activeContextMenu, menu))
-                _activeContextMenu = null;
-        };
 
         var settingsMi = new MenuItem { Header = "偏好设置..." };
         settingsMi.Click += (_, _) =>
@@ -2963,8 +3054,7 @@ public partial class DockWindow : Window
 
         AppendDockSystemMenuItems(menu);
 
-        _activeContextMenu = menu;
-        menu.IsOpen = true;
+        OpenActiveContextMenu(menu);
     }
 
     private int FindPinnedTileIndex(string itemId)
