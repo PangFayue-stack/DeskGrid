@@ -1568,6 +1568,7 @@ public partial class DockWindow : Window
         _clockTimer.Stop();
         PinnedPanel.StopAndCleanup();
         RunningPanel.StopAndCleanup();
+        DockGlassSurface.StopAndCleanup();
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
