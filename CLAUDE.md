@@ -32,6 +32,7 @@ dotnet publish src/DeskGrid.App/DeskGrid.App.csproj -c Release -r win-x64 \
 
 - 最新产物：`publish/win-x64-standalone-27/DeskGrid.exe`（~63MB，自包含单文件；`publish/` 被 .gitignore 忽略）。
 - 上游状态：`main` / `origin/main` 已同步到 `upstream/main` `7920a46`（v0.3.8 + PR #2）；`start-panel` 已合并 `upstream/main`（`d0eb8a1`）。
+- PR 分支：`pr/dock-peek-and-wheel-switch`（基于 `origin/main` `7920a46`，仅 cherry-pick `0d3f388` Aero Peek 与 `16500af` 滚轮切换虚拟桌面两个功能提交，对应 `71743d5`、`a7e667b`；不含 `fe02d45` / `09af90e` / `b07e929` 文档与配置更新提交；本地 179 测试通过，尚未 push）。
 - 用户本机配置：`%APPDATA%\DeskGrid\config.json`（首次运行自动生成）。
 - 改代码后先 build + 跑全部测试，再重新 publish 给用户试；提交只提交源码/测试/文档。
 

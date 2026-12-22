@@ -62,6 +62,7 @@
 **测试**：**179 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
 **最新可执行文件**：`publish/win-x64-standalone-27/DeskGrid.exe`（本机已发布）。
 **同步状态**：本地 `main` 与 `origin/main` 均为 `upstream/main` `7920a46`；`start-panel` 已合并 `upstream/main`（`d0eb8a1`）。
+**PR 分支**：`pr/dock-peek-and-wheel-switch`（基于 `origin/main` `7920a46`，cherry-pick `0d3f388` → `71743d5`、`16500af` → `a7e667b`；仅含 Aero Peek/悬停点击优化与 Dock 滚轮切换虚拟桌面两个功能提交，不含 `fe02d45`、`09af90e`、`b07e929` 等配置/文档提交；已构建 0 warning/0 error、179 个测试全过；尚未 push）。
 
 ---
 
