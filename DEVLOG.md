@@ -1,6 +1,6 @@
 # DeskGrid 开发日志 / 交接文档
 
-> 更新：2026-12-21（本地定制分支 `start-panel`，基线为上游 v0.3.6 `2f50229`，已合并上游 v0.3.7 与 upstream/main）
+> 更新：2026-12-22（本地定制分支 `start-panel`，基线为上游 v0.3.6 `2f50229`，已合并上游 v0.3.7、v0.3.8 `7920a46` 与 upstream/main）
 > 配套文件索引：[FILE_INDEX.md](FILE_INDEX.md)
 
 ---
@@ -21,7 +21,7 @@
 
 ## 2. 当前进展（Git）
 
-分支 `start-panel`，基于 `2f50229 (release: v0.3.6)`，后续合并上游 v0.3.7（`9206b17`）与 upstream/main（`7b1471b`）：
+分支 `start-panel`，基于 `2f50229 (release: v0.3.6)`，后续合并上游 v0.3.7（`9206b17`）、upstream/main（`7b1471b`）与上游 v0.3.8（`d0eb8a1`）；本地/远端 `main` 均已快进同步到 `upstream/main` `7920a46`：
 
 | commit | 内容 |
 |---|---|
@@ -46,11 +46,19 @@
 | `5ab7292` | fix: avoid DWM topmost disruption by using click-through opacity for dock intellihide |
 | `b92c124` | feat(box): add virtualized list view mode with drag-reorder support（盒子虚拟化列表视图） |
 | `7b1471b` | Merge remote-tracking branch 'upstream/main' into start-panel |
-| （待提交） | feat: 开始面板系统设置按钮 + 自定义分类标签（分类增/改/删、行内新建/重命名、胶囊拖动排序、拖应用到胶囊归类、「应用」页只显示未分类；胶囊筛选条可横向滚动 + 固定＋新建按钮；点击胶囊回弹 + 网格入场动画；添加应用/管理移到底栏左侧；+11 个测试；规划见 `docs/plan-start-panel-category-redesign.md`） |
-| （本次） | feat(start-panel): 分类行最右固定「所有应用」`>` 按钮 + 只读分组所有应用视图（`AllAppsCatalog` 扫描开始菜单 Programs 目录按应用分文件夹，含卸载/帮助；UWP 补平铺；按 A–Z 字母分段（中文按拼音首字母与英文同段排序，数字/符号归 `#` 排最后）；搜索自动展开；图标按视口懒加载；右键菜单（打开 / 以管理员身份运行 / 打开文件所在位置 / 添加到开始菜单，文件夹「展开/收起」）；+10 个 `AllAppsCatalogTests`） |
+| `9393a9d` | feat: add system settings button and custom category tags（系统设置按钮 + 自定义分类标签：增/改/删、行内新建/重命名、胶囊拖动排序、拖应用到胶囊归类、「应用」页只显示未分类；胶囊筛选条横向滚动 + 固定＋新建按钮；点击回弹 + 网格入场动画；添加应用/管理移到底栏左侧；+11 个测试） |
+| `33c6449` | feat(start-panel): expand tile context menu, tweak footer, harden exit（右键菜单扩充、底栏调整、安全退出加固） |
+| `e6fb3e9` | feat(start-panel): add pinned all-apps button and grouped all-apps view（`AllAppsCatalog` 只读分组所有应用视图、A–Z 字母分段、视口懒加载、+10 个 `AllAppsCatalogTests`） |
+| `d835cd7` | fix(start-panel): avoid crash when inline-renaming app tiles |
+| `f53365b` | merge: dock-glass-wave into start-panel |
+| `44aa967` | fix(dock): dismiss context menus when clicking outside or losing foreground |
+| `ebc61c0` | release: v0.3.8（上游：自定义开始面板、盒子列表视图 & Intellihide 修复） |
+| `7920a46` | feat(start-panel): category tags, richer tile menu and grouped all-apps view (#2)（上游 squash 合并 PR #2） |
+| `d0eb8a1` | Merge remote-tracking branch 'upstream/main' into start-panel |
 
-**测试**：**167 个全过**（2026-12-21 实测 0 失败；`AllAppsCatalogTests` 10 个为本次新增）。
-**最新可执行文件**：`publish/win-x64-standalone-24/DeskGrid.exe`（已发布）。
+**测试**：**173 个全过**（2026-12-22 实测 0 失败，构建 0 warning / 0 error）。
+**最新可执行文件**：`publish/win-x64-standalone-13/DeskGrid.exe`（本机已发布）。
+**同步状态**：本地 `main` 与 `origin/main` 均为 `upstream/main` `7920a46`；`start-panel` 已合并 `upstream/main`（`d0eb8a1`）。
 
 ---
 
@@ -145,7 +153,7 @@
 - **选择页内存上限**（`4dbe45c`）：按 PR review 对 `PickerView` 做内存 bound。
 - **盒子虚拟化列表视图**（`b92c124`）：`DesktopBoxWindow` 新增虚拟化列表视图模式并支持拖拽重排。
 - **开始面板右键菜单 + 底栏调整（2026-12-21）**：底栏左侧只保留「＋ 添加应用」「铅笔 管理」两个图标按钮；「运行」改为图标按钮挪到右侧紧挨「系统设置」（Tooltip 仍提示 Win+R）。应用格子右键菜单扩充：打开、以管理员身份运行（`.exe/.bat/.cmd/.lnk` 且非 shell/AppsFolder；`OpenPath(asAdmin:true)`，忽略 UAC 取消 1223）、固定到任务栏（固定到 DeskGrid 自己的 Dock 栏：经构造函数 `pinToDock`（`Func<string,string,string?,bool>`，App 传入 `_dockManager.PinItem`）执行，`.lnk` 先解析目标以生成稳定 AppKey，已固定时 `PinItem` 返回 false；结果用胶囊 Toast 提示「已固定到任务栏 / 已在任务栏中固定」）、打开文件所在位置（`.lnk` 先解析目标再 `RevealInExplorer`；shell/AppsFolder 项隐藏）、重命名（格子内行内编辑：`BeginTileRename`/`FinishTileRename`/`OnTileRenameKeyDown`/`OnTileRenameLostFocus`，`StartMenuManager.RenameItem` trim+32 字截断+持久化；Enter/失焦提交，Esc 还原，点编辑框外自动提交；重命名结束 200ms 内忽略格子点击；`SpTileRenameTextBoxStyle`）、从开始菜单移除。菜单 `Closed` 延后失焦关闭并检查 `_editingTileItemId/_editingCategoryId/_menuActionInvokedAt`；打开/管理员/打开位置先启动再在下一个消息循环隐藏面板（`DismissPanelAfterContextMenuAction`）。
-- **系统设置按钮 + 自定义分类标签（2026-12-19~20，待提交，规划见 `docs/plan-start-panel-category-redesign.md`）**：底栏右侧新增「系统设置」按钮（锁定按钮前，glyph `&#xE713;`，先 `HidePanel()` 再 `SystemShellActionService.OpenSystemSettings()` → `ms-settings:`）。原「应用」标题改为**胶囊筛选条**：首「应用」胶囊（只显示未分类应用）+ 自定义分类胶囊（上限 8、名字 ≤12 字；`RadioButton` + `SpCategoryChipStyle`，选中=强调色 20% 底 + 45% 描边，不换字重；深/浅主题均由 token 驱动）+ 达到 8 个上限时不弹框，改为复用同一胶囊 Toast 提示「最多只能创建 8 个分类」（无撤销按钮，约 3 秒自动消失）；**新建/重命名改为行内编辑、无弹窗**：点「＋」直接创建默认名（「新分类」/「新分类 N」）胶囊并选中，内容换成 `SpChipEditTextBoxStyle` 无边框 TextBox（预填并全选、聚焦），Enter/失焦提交、Esc 还原，空白保留原名；右键「重命名」同样行内编辑（先选中该分类）；原地换回 TextBlock，不重建胶囊。胶囊区水平 `ScrollViewer`（隐藏滚动条、滚轮横向滚动、选中/新建胶囊 `BringIntoView`）；右键分类胶囊 → 重命名/删除（点「删除分类」**立即删除，无确认框**；底栏上方浮出胶囊 Toast「已删除「xxx」 · 撤销」，5 秒自动消失，一次性 `DispatcherTimer` + 淡入/缩放/上浮动画，不常驻；点撤销按 `CategoryRemovalSnapshot` 恢复分类原位置与仍为未分类的受影响条目并保存、重新选中该分类；撤销失败/超上限显示提示 Toast；「应用」胶囊只显示未分类项）；**胶囊拖动排序**：自定义分类胶囊可拖（应用固定首位），拖动跟手 1:1 + 拾起缩放 1.06（`Tag="Drag"` 强调描边、ZIndex 100），其余胶囊 `BackEase` 实时让位，松手 `MoveCategory` + `ReorderCategoryChips` + FLIP 落定（被拖 BackEase 240ms，其余 PowerEase 190ms），未移动弹性归位，结束 250ms 内忽略 Click；拖动应用时悬停胶囊变实底白字（`Tag="Drop"`）、松手归类；搜索只在当前分类内过滤，切换分类时清空搜索框；**动画**：点击胶囊 `AnimateChipPop`（Scale 0.92→1 BackEase，240ms），切换/新建分类后 `AnimateCategorySwitchEntrance`（前 8 个可见应用格 Opacity+Scale+TranslateY 错峰入场，只动 RenderTransform/Opacity，尊重系统动画开关）；底栏左侧「＋（添加应用） ✎（管理）」，右侧「▶（运行） ⚙（系统设置） 🔒/🌙 | ↻/⏻」。`ReloadStartItems(rebuildTabs)` 在切换分类/排序/移除时只重绘网格不重建胶囊。`ReleaseVisualReferences` 同步清理胶囊/编辑/拖拽引用。
+- **系统设置按钮 + 自定义分类标签（2026-12-19~20，`9393a9d`，规划见 `docs/plan-start-panel-category-redesign.md`）**：底栏右侧新增「系统设置」按钮（锁定按钮前，glyph `&#xE713;`，先 `HidePanel()` 再 `SystemShellActionService.OpenSystemSettings()` → `ms-settings:`）。原「应用」标题改为**胶囊筛选条**：首「应用」胶囊（只显示未分类应用）+ 自定义分类胶囊（上限 8、名字 ≤12 字；`RadioButton` + `SpCategoryChipStyle`，选中=强调色 20% 底 + 45% 描边，不换字重；深/浅主题均由 token 驱动）+ 达到 8 个上限时不弹框，改为复用同一胶囊 Toast 提示「最多只能创建 8 个分类」（无撤销按钮，约 3 秒自动消失）；**新建/重命名改为行内编辑、无弹窗**：点「＋」直接创建默认名（「新分类」/「新分类 N」）胶囊并选中，内容换成 `SpChipEditTextBoxStyle` 无边框 TextBox（预填并全选、聚焦），Enter/失焦提交、Esc 还原，空白保留原名；右键「重命名」同样行内编辑（先选中该分类）；原地换回 TextBlock，不重建胶囊。胶囊区水平 `ScrollViewer`（隐藏滚动条、滚轮横向滚动、选中/新建胶囊 `BringIntoView`）；右键分类胶囊 → 重命名/删除（点「删除分类」**立即删除，无确认框**；底栏上方浮出胶囊 Toast「已删除「xxx」 · 撤销」，5 秒自动消失，一次性 `DispatcherTimer` + 淡入/缩放/上浮动画，不常驻；点撤销按 `CategoryRemovalSnapshot` 恢复分类原位置与仍为未分类的受影响条目并保存、重新选中该分类；撤销失败/超上限显示提示 Toast；「应用」胶囊只显示未分类项）；**胶囊拖动排序**：自定义分类胶囊可拖（应用固定首位），拖动跟手 1:1 + 拾起缩放 1.06（`Tag="Drag"` 强调描边、ZIndex 100），其余胶囊 `BackEase` 实时让位，松手 `MoveCategory` + `ReorderCategoryChips` + FLIP 落定（被拖 BackEase 240ms，其余 PowerEase 190ms），未移动弹性归位，结束 250ms 内忽略 Click；拖动应用时悬停胶囊变实底白字（`Tag="Drop"`）、松手归类；搜索只在当前分类内过滤，切换分类时清空搜索框；**动画**：点击胶囊 `AnimateChipPop`（Scale 0.92→1 BackEase，240ms），切换/新建分类后 `AnimateCategorySwitchEntrance`（前 8 个可见应用格 Opacity+Scale+TranslateY 错峰入场，只动 RenderTransform/Opacity，尊重系统动画开关）；底栏左侧「＋（添加应用） ✎（管理）」，右侧「▶（运行） ⚙（系统设置） 🔒/🌙 | ↻/⏻」。`ReloadStartItems(rebuildTabs)` 在切换分类/排序/移除时只重绘网格不重建胶囊。`ReleaseVisualReferences` 同步清理胶囊/编辑/拖拽引用。
 
 ### 3.7 「所有应用」入口与只读分组视图（2026-12-21）
 
@@ -224,4 +232,4 @@
 - 主题/材质：Win10 走 `DwmBackdropService.ApplyWin10AcrylicFallback`，Win11 走 `DWMWA_SYSTEMBACKDROP_TYPE`；`ApplyAcrylicPopupChrome` 是 ControlCenter 与开始面板共用的 Chrome 设置。
 - 本地 UI 调试时直接运行 exe 会隐藏原生任务栏；通过托盘「安全退出」恢复；若进程异常退出，`taskbar_hidden.flag` 会在下次启动恢复。
 - `publish/` 不在 git 跟踪中；`bin/` `obj/` 也已忽略。
-- **测试命令**：直接 `dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（旧文档里的 `"$HOME/.dotnet/dotnet.exe"` 路径在本机不存在）；当前 **157** 个 `[TestFact]`（2026-12-21 实测全过，含 14 个分类新测试 + 1 个应用重命名测试）。
+- **测试命令**：`"$HOME/.dotnet/dotnet.exe" run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build`（本机 SDK 在 `C:\Users\V02141\.dotnet`，PATH 里的 `dotnet` 无 SDK）；当前 **173** 个测试（2026-12-22 实测全过）。

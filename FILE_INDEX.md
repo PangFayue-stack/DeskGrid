@@ -1,6 +1,6 @@
 # DeskGrid 文件索引（交接用）
 
-> 仓库根：`f:\gitclone\DeskGrid`（分支 `start-panel`，另有 `dock-glass-wave` 等本地分支）
+> 仓库根：`d:\project\DeskGrid`（分支 `start-panel`，另有 `dock-glass-wave` 等本地分支）
 > 配套：[CLAUDE.md](CLAUDE.md)（约束/命令）· [DEVLOG.md](DEVLOG.md)（进展/设计/坑）
 
 ## 目录结构总览
@@ -17,7 +17,7 @@ DeskGrid/
 │  └─ DeskGrid.Win32/        # Win32/DWM/Shell COM 包装、图标、系统服务
 ├─ tests/DeskGrid.Tests/     # 手写 [TestFact] 测试运行器 + 各测试类
 ├─ docs/                     # 上游文档（PRD 等）
-└─ publish/                  # 本地发布产物（gitignore）；最新：win-x64-standalone-21/
+└─ publish/                  # 本地发布产物（gitignore）；最新：win-x64-standalone-13/
 ```
 
 ---
@@ -105,7 +105,7 @@ DeskGrid/
 | `Program.cs` | 手写测试运行器：扫描所有带 `[TestFact]` 的公开实例/静态方法（支持 `async Task`），打印 PASS/FAIL 与 Summary，失败返回非零退出码。 |
 | `StartMenuManagerTests.cs` | 本次新增 22 个测试（含 UseCustomStartPanel / IconSize / 分类）。 |
 | `InstalledAppFilterTests.cs` | 本次新增 5 个测试（内置应用过滤规则）。 |
-| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 130 个测试（全过；v0.3.7 合并后）。全部 167 个测试 2026-12-21 实测通过。 |
+| `DockManagerTests.cs`、`ConfigServiceTests.cs`、`DockIntellihideTests.cs`、`DockEnhancementTests.cs`、`DockHoverPreviewTests.cs`、`ControlCenterAndFocusModeTests.cs`、`ShortcutClassificationTests.cs`、`SystemShellIconTests.cs`、`UwpIconResolutionTests.cs`、`IconTransparencyTests.cs`、`BoxAndGridTests.cs`、`MemoryAndResourceLifecycleTests.cs`、`CategorizationAndInboxTests.cs`、`CustomSystemTrayTests.cs`、`MultiMonitorStartMenuTests.cs` | 上游已有 130 个测试（全过；v0.3.7 合并后）。全部 173 个测试 2026-12-22 实测通过。 |
 
 ---
 
